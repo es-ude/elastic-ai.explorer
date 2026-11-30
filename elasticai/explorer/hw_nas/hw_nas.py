@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import optuna
-from optuna.study import MaxTrialsCallback
+from optuna.study import MaxTrialsCallback, StudyDirection
 from optuna.trial import FrozenTrial, TrialState
 
 from elasticai.explorer.hw_nas.optimization_criteria import (
@@ -181,10 +181,11 @@ def collect_top_k_results(
     search_space_cfg: dict,
 ) -> tuple[list[Any], list[dict[str, Any]], list[Any]]:
     test_results = study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,))
+    maximize = study.direction == StudyDirection.MAXIMIZE
     trial_score: Callable[[FrozenTrial], float] = lambda trial: (
-        trial.value if trial.value is not None else float("-inf")
+        trial.value if trial.value is not None else (float("-inf") if maximize else float("inf"))
     )
-    test_results.sort(key=trial_score, reverse=True)
+    test_results.sort(key=trial_score, reverse=maximize)
 
     top_k_frozen_trials = test_results[: hw_nas_parameters.top_n_models]
 
