@@ -5,7 +5,7 @@ import pytest
 import torch
 from torchvision.transforms import transforms
 
-from elasticai.explorer import get_path_to_docker, get_path_to_project
+from elasticai.explorer import get_path_to_project, get_path_to_rbpi_environment
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.hw_nas.estimators import LatencyEstimator
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
@@ -61,7 +61,7 @@ class TestDeploymentAndMeasurement:
         metric_to_source = {
             Metric.ACCURACY: Path("code/measure_accuracy_mnist.cpp"),  # test relative path
             Metric.LATENCY: (
-                get_path_to_project("docker") / Path("code/measure_latency.cpp")
+                get_path_to_rbpi_environment() / Path("code/measure_latency.cpp")
             ),  # test absolute path
         }
         self.RPI5explorer.hw_setup_on_target(
@@ -71,7 +71,7 @@ class TestDeploymentAndMeasurement:
                     path_to_dataset,
                     transform=transf,
                 ),
-                deployable_dataset_path=root_dir_cpp_mnist,
+                deployable_dataset_path=path_to_dataset,
             ),
         )
 
@@ -113,7 +113,7 @@ class TestLatencyEstimator:
         self.generator = RPiGenerator()
 
         self.hw_manager.install_code_on_target(
-            get_path_to_docker() / "code/measure_latency.cpp",
+            get_path_to_rbpi_environment() / "code/measure_latency.cpp",
             Metric.LATENCY,
         )
 

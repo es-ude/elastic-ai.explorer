@@ -91,12 +91,12 @@ source = "vcs"
 
 [tool.hatch.build.targets.sdist]
 where = ["."]
-include = ["elasticai", "docker"]
+include = ["elasticai", "crosscompile-environments"]
 exclude = [".venv", "examples", "tests", "**/*_test.py"]
 namespaces = false
 
 [tool.hatch.build.targets.wheel]
-packages = ["elasticai", "docker"]
+packages = ["elasticai", "crosscompile-environments"]
 exclude = [".venv", "examples", "tests", "**/*_test.py"]
 only-packages = true
 
