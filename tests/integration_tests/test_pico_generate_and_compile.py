@@ -1,8 +1,11 @@
 import os
+import tomllib
 from pathlib import Path
-import pytest
 
-from elasticai.explorer import get_path_to_project
+import pytest
+from torchvision import transforms
+
+from elasticai.explorer import get_path_to_project, get_path_to_pico_environment
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms.deployment.compiler import (
@@ -18,7 +21,6 @@ from elasticai.explorer.platforms.deployment.hw_manager import (
 )
 from elasticai.explorer.platforms.generator import tflite_to_resolver
 from elasticai.explorer.platforms.generator.generator import PicoGenerator
-from torchvision import transforms
 from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
 from elasticai.explorer.utils.data_utils import setup_mnist_for_cpp
 from tests.integration_tests.samples import sample_MLP
@@ -27,13 +29,14 @@ from tests.integration_tests.samples import sample_MLP
 @pytest.mark.hardware
 class TestPicoGenerateAndCompile:
     def setup_method(self):
-        from tests.system_tests import PICO_DEVICE_PATH
-        self.serial_params = SerialParams(device_path=PICO_DEVICE_PATH)
+        with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
+            config = tomllib.load(f)
+        self.serial_params = SerialParams(device_path=config["PICO_DEVICE_PATH"])
         self.compiler_params = CompilerParams(
-            library_path=Path("./code/pico_crosscompiler"),
+            library_path=Path("./code"),
             image_name="picobase",
-            build_context=get_path_to_project("docker"),
-            path_to_dockerfile=get_path_to_project("docker") / "Dockerfile.picobase",
+            build_context=get_path_to_pico_environment(),
+            path_to_dockerfile=get_path_to_pico_environment() / "Dockerfile.picobase",
         )  # <-- Configure this only if necessary.
         knowledge_repository = KnowledgeRepository()
         knowledge_repository.register_hw_platform(
@@ -96,13 +99,13 @@ class TestPicoGenerateAndCompile:
 
         expected_name_of_executable = "measure_accuracy.uf2"
         self.path_to_executable = (
-            get_path_to_project("docker") / "bin" / expected_name_of_executable
+            get_path_to_pico_environment() / "bin" / expected_name_of_executable
         )
 
         compiler = PicoCompiler(compiler_params=self.compiler_params)
         if not compiler.is_setup():
             compiler.setup()
-        compiler.compile_code(Path("code/pico_crosscompiler/measure_accuracy"))
+        compiler.compile_code(Path("code/measure_accuracy"))
         if not Path(self.path_to_executable).resolve().is_file():
             raise AssertionError(
                 "File does not exist: %s" % str(self.path_to_executable)

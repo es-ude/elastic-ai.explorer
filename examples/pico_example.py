@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 from torchvision.transforms import transforms
 
-from elasticai.explorer import get_path_to_project
+from elasticai.explorer import get_path_to_project, get_path_to_pico_environment
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams
@@ -18,7 +18,6 @@ from examples.example_helpers import (
     setup_knowledge_repository,
     setup_example_optimization_criteria,
 )
-
 
 logging.config.fileConfig(get_path_to_project() / "logging.conf", disable_existing_loggers=False)
 logger = logging.getLogger("explorer.main")
@@ -59,8 +58,8 @@ def search_generate_measure_for_pico(
     )
 
     metric_to_source = {
-        Metric.ACCURACY: Path("code/pico_crosscompiler/measure_accuracy"),
-        Metric.LATENCY: Path("code/pico_crosscompiler/measure_latency"),
+        Metric.ACCURACY: Path("code/measure_accuracy"),
+        Metric.LATENCY: Path("code/measure_latency"),
     }
     explorer.hw_setup_on_target(metric_to_source, dataset_spec)
 
@@ -86,10 +85,10 @@ if __name__ == "__main__":
         device_path=Path("/media/<username>/RPI-RP2")
     )  # <-- Set the device path and rest only if necessary.
     compiler_params = CompilerParams(
-        library_path=Path("./code/pico_crosscompiler"),
+        library_path=Path("./code"),
         image_name="picobase",
-        build_context=get_path_to_project("docker"),
-        path_to_dockerfile=get_path_to_project("docker") / "Dockerfile.picobase",
+        build_context=get_path_to_pico_environment(),
+        path_to_dockerfile=get_path_to_pico_environment() / "Dockerfile.picobase",
     )  # <-- Configure this only if necessary.
 
     knowledge_repo = setup_knowledge_repository()

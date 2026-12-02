@@ -1,40 +1,40 @@
 import math
 import tomllib
+from pathlib import Path
 
 import pytest
+from torchvision import transforms
+
+from elasticai.explorer import get_path_to_project, get_path_to_pico_environment
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms.deployment.compiler import (
     CompilerParams,
     PicoCompiler,
 )
+from elasticai.explorer.platforms.deployment.device_communication import (
+    PicoHost,
+    SerialParams,
+)
 from elasticai.explorer.platforms.deployment.hw_manager import (
     Metric,
     PicoHWManager,
 )
 from elasticai.explorer.platforms.generator.generator import PicoGenerator
-from elasticai.explorer.platforms.deployment.device_communication import (
-    PicoHost,
-    SerialParams,
-)
-from pathlib import Path
-
 from elasticai.explorer.training import data
 from elasticai.explorer.utils.data_utils import setup_mnist_for_cpp
-from elasticai.explorer import get_path_to_project
-from torchvision import transforms
 
 
 class TestPicoDeploymentAndMeasurement:
     def setup_class(self):
-        with open("./tests/system_tests/example_system_test_settings.toml", "rb") as f:
+        with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
             config = tomllib.load(f)
         serial_params = SerialParams(config["PICO_DEVICE_PATH"])
         compiler_params = CompilerParams(
-            library_path=Path("./code/pico_crosscompiler"),
+            library_path=Path("./code"),
             image_name="picobase",
-            build_context=get_path_to_project("docker"),
-            path_to_dockerfile=get_path_to_project("docker") / "Dockerfile.picobase",
+            build_context=get_path_to_pico_environment(),
+            path_to_dockerfile=get_path_to_pico_environment() / "Dockerfile.picobase",
         )  # <-- Configure this only if necessary.
         knowledge_repository = KnowledgeRepository()
         knowledge_repository.register_hw_platform(
@@ -57,10 +57,10 @@ class TestPicoDeploymentAndMeasurement:
 
         metric_to_source = {
             Metric.ACCURACY: Path(
-                "code/pico_crosscompiler/measure_accuracy"
+                "code/measure_accuracy"
             ),  # test relative path
             Metric.LATENCY: (
-                get_path_to_project("docker") / "code/pico_crosscompiler/measure_latency"
+                get_path_to_pico_environment() / "code/measure_latency"
             ),  # test absolute path
         }
         transf = transforms.Compose(

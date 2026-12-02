@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.request import urlretrieve
 
-from elasticai.explorer import get_path_to_docker
+from elasticai.explorer import get_path_to_rbpi_environment
 from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.device_communication import Host, RPiHost, SSHParams
 
@@ -31,7 +31,7 @@ class LibTorchInstaller:
             filepath = self.download(Path(tmp))
 
             if install_locally:
-                target_dir = get_path_to_docker() / "code"
+                target_dir = get_path_to_rbpi_environment() / "code"
                 shutil.rmtree(target_dir / "libtorch", ignore_errors=True)
                 target_dir.mkdir(parents=True, exist_ok=True)
                 self.extract(filepath, target_dir)

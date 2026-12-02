@@ -5,7 +5,7 @@ from pathlib import Path
 
 from python_on_whales import docker
 
-from elasticai.explorer import get_path_to_project
+from elasticai.explorer import get_path_to_rbpi_environment
 from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.libtorch_installer import install_libtorch
 
@@ -14,8 +14,8 @@ from elasticai.explorer.platforms.deployment.libtorch_installer import install_l
 class CompilerParams:
     image_name: str = "cross"
     library_path: Path = Path("./code/libtorch")
-    path_to_dockerfile: Path = get_path_to_project() / "docker" / "Dockerfile.picross"
-    build_context: Path = get_path_to_project() / "docker"
+    path_to_dockerfile: Path = get_path_to_rbpi_environment() / "Dockerfile.pibase"
+    build_context: Path = get_path_to_rbpi_environment()
 
 
 class Compiler(ABC):
