@@ -22,7 +22,6 @@ ADAPTER_REGISTRY = {
     ("*", "linear"): ToLinearAdapter,
     ("conv1d", "linear"): ToLinearAdapter,
 }
-
 activation_mapping = {
     "relu": nn.ReLU(),
     "prelu": nn.PReLU(),
@@ -36,5 +35,3 @@ activation_mapping = {
     "softmax": nn.Softmax(),
     "tanh": nn.Tanh(),
 }
-
-COMPOSITE_REGISTRY = {}

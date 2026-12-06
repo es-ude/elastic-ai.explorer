@@ -1,0 +1,9 @@
+standard_adapters = true
+
+[target]
+id = "pytorch"
+description = "PyTorch CPU inference with full-precision model export"
+generator = ".generator:PyTorchGenerator"
+
+[operations]
+include = ["linear", "relu", "activation", "dropout", "conv1d", "conv2d", "maxpool", "avgpool", "lstm", "identity"]

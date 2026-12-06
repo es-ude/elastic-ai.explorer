@@ -8,8 +8,6 @@ from pathlib import Path
 from socket import error as socket_error
 
 import serial
-from fabric import Connection
-from paramiko.ssh_exception import AuthenticationException
 
 
 @dataclass
@@ -50,9 +48,13 @@ class RPiHost(Host):
         self.logger = logging.getLogger("explorer.platforms.deployment.device_communication.Host")
 
     def _get_connection(self):
+        from fabric import Connection
+
         return Connection(host=self.hostname, user=self.username)
 
     def run_command(self, command: str) -> str:
+        from paramiko.ssh_exception import AuthenticationException
+
         try:
             with self._get_connection() as conn:
                 self.logger.info(
@@ -73,6 +75,8 @@ class RPiHost(Host):
         return result.stdout
 
     def put_file(self, local_path: Path, remote_path: str | None) -> str:
+        from paramiko.ssh_exception import AuthenticationException
+
         try:
             with self._get_connection() as conn:
                 conn.put(local_path, remote_path)

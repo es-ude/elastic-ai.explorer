@@ -16,6 +16,8 @@ from elasticai.explorer.hw_nas.hw_nas import (
 from elasticai.explorer.hw_nas.optimization_criteria import (
     OptimizationCriteria,
 )
+from elasticai.explorer.hw_nas.search_space.validation import validate_search_space
+from elasticai.explorer.knowledge_repository import KnowledgeRepository
 from elasticai.explorer.parallel._multiprocessing_backend import (
     _run_optuna_multiprocessing_search,
 )
@@ -39,7 +41,16 @@ def search_in_parallel(
     devices: list[str],
     n_workers: int = 2,
     sampler_checkpoint_dir: Path | None = None,
+    *,
+    target_id: str | None = None,
 ) -> tuple[list[Any], list[dict[str, Any]], list[Any]]:
+    capabilities = None
+    provenance = None
+    if target_id is not None:
+        capabilities = KnowledgeRepository().load_target_capabilities(target_id)
+        if capabilities is not None:
+            validate_search_space(search_space_cfg, capabilities)
+            provenance = capabilities.provenance()
     optimization_objective = partial(objective_on_device, criteria=optimization_criteria)
     optuna_search_config = OptunaSearchConfig(
         search_space_cfg=search_space_cfg,
@@ -49,6 +60,10 @@ def search_in_parallel(
         directions=("maximize",),
         max_search_trials=hw_nas_parameters.max_search_trials,
         count_only_completed_trials=hw_nas_parameters.count_only_completed_trials,
+        target_provenance=provenance,
+        prepare_worker_objective=partial(_bind_target_capabilities, provenance=provenance)
+        if provenance is not None
+        else None,
     )
     multiprocessing_config = MultiprocessingConfig(
         journal_file=journal_file,
@@ -67,6 +82,7 @@ def search_in_parallel(
         hw_nas_parameters=hw_nas_parameters,
         optimization_criteria=optimization_criteria,
         search_space_cfg=search_space_cfg,
+        capabilities=capabilities,
     )
 
     return top_k_models, top_k_params, top_k_metrics
@@ -98,9 +114,14 @@ def is_duplicated_trial(trial: optuna.Trial) -> bool:
     return False
 
 
-def objective_on_device(trial, search_space_cfg, device, criteria):
+def _bind_target_capabilities(objective, *, provenance):
+    capabilities = KnowledgeRepository().restore_target_capabilities(provenance)
+    return partial(objective, capabilities=capabilities)
+
+
+def objective_on_device(trial, search_space_cfg, device, criteria, *, capabilities=None):
     local_criteria = _bind_criteria_to_device(criteria, device)
-    return objective_wrapper(trial, search_space_cfg, local_criteria)
+    return objective_wrapper(trial, search_space_cfg, local_criteria, capabilities=capabilities)
 
 
 def _bind_criteria_to_device(

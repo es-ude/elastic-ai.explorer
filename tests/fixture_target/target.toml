@@ -1,0 +1,10 @@
+[target]
+id = "test-target"
+description = "Explorer test target"
+generator = ".generator:FixtureGenerator"
+
+[operations]
+include = ["linear", "relu", "lstm"]
+
+[operations.test_linear]
+standard = "linear"

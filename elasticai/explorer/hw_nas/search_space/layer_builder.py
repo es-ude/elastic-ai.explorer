@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from copy import deepcopy
 
 from torch import nn as nn
 
@@ -33,7 +34,7 @@ class LayerBuilder(ABC):
             layer, shape = self.get_last_layer(input_shape, search_parameters, output_shape)
 
         if activation is not None:
-            return nn.Sequential(layer, activation_mapping[activation]), shape
+            return nn.Sequential(layer, deepcopy(activation_mapping[activation])), shape
         return layer, shape
 
     @abstractmethod
@@ -54,6 +55,17 @@ class LinearLayer(LayerBuilder):
     def build_layer(self, input_shape, search_parameters: dict):
         linear = nn.Linear(input_shape, search_parameters["width"])
         return linear, search_parameters["width"]
+
+
+@register_layer("relu")
+class ReLULayer(LayerBuilder):
+    def build_layer(self, input_shape, search_parameters):
+        return nn.ReLU(), input_shape
+
+    def get_last_layer(self, input_shape, search_parameters, output_shape):
+        if input_shape != output_shape:
+            raise ValueError("relu preserves its input shape.")
+        return self.build_layer(input_shape, search_parameters)
 
 
 class ConvLayer(LayerBuilder):
@@ -247,7 +259,7 @@ class DropoutLayer(LayerBuilder):
 @register_layer("activation")
 class ActivationLayer(LayerBuilder):
     def build_layer(self, input_shape, search_parameters: dict):
-        return activation_mapping[search_parameters.get("op", "identity")], input_shape
+        return deepcopy(activation_mapping[search_parameters.get("op", "identity")]), input_shape
 
     def get_last_layer(self, input_shape, search_parameters: dict, output_shape):
         return self.build_layer(input_shape, search_parameters)
@@ -291,7 +303,7 @@ class TimeDistributedLinear(LayerBuilder):
 
         module = nn.Sequential(
             nn.Linear(input_shape[-1], output_sample_shape[-1]),
-            activation_mapping[search_parameters.get("activation", "identity")],
+            deepcopy(activation_mapping[search_parameters.get("activation", "identity")]),
         )
 
         return TimeDistributed(module, batch_first=batch_first), output_sample_shape
@@ -301,7 +313,7 @@ class TimeDistributedLinear(LayerBuilder):
         output_sample_shape = output_shape
         module = nn.Sequential(
             nn.Linear(input_shape[-1], output_sample_shape[-1]),
-            activation_mapping[search_parameters.get("activation", "identity")],
+            deepcopy(activation_mapping[search_parameters.get("activation", "identity")]),
         )
 
         return TimeDistributed(module, batch_first=batch_first), output_sample_shape

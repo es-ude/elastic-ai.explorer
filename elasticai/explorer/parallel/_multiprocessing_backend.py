@@ -42,6 +42,15 @@ def _run_optuna_multiprocessing_search(
         sampler=None,
         load_if_exists=True,
     )
+    expected_target = optuna_search_config.target_provenance
+    recorded_target = study.user_attrs.get("target_capabilities")
+    if recorded_target != expected_target:
+        if recorded_target is not None or study.get_trials(deepcopy=False):
+            raise ValueError(
+                f"Study {study.study_name!r} used target {recorded_target!r}; "
+                f"the requested target is {expected_target!r}."
+            )
+        study.set_user_attr("target_capabilities", expected_target)
 
     _fail_stale_running_trials(
         study=study,
@@ -155,10 +164,14 @@ def _optimize_objective(
             )
         )
 
+    objective = optuna_search_config.optimization_objective
+    if optuna_search_config.prepare_worker_objective is not None:
+        objective = optuna_search_config.prepare_worker_objective(objective)
+
     study.optimize(
         partial(
             _parallel_objective,
-            optimization_objective=optuna_search_config.optimization_objective,
+            optimization_objective=objective,
             search_space_cfg=optuna_search_config.search_space_cfg,
             device=device,
         ),
