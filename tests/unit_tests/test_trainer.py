@@ -1,9 +1,11 @@
 from unittest.mock import Mock, call
 
+import pytest
 import torch
 from torch import nn
 from torch.optim import Optimizer
 
+from elasticai.explorer.hw_nas import estimators
 from elasticai.explorer.training.data import DatasetSpecification
 from elasticai.explorer.training.trainer import ReconstructionAutoencoderTrainer
 
@@ -23,3 +25,14 @@ def test_autoencoder_trainer_uses_input_as_reconstruction_target():
     assert model.weight.grad.item() == -2.0
     assert trainer.validate(model) == ({}, 1.0)
     assert trainer.test(model) == ({}, 1.0)
+
+
+@pytest.mark.parametrize("metric", ["accuracy", "loss"])
+def test_train_metrics_estimator_records_zero(metric, monkeypatch):
+    trainer = Mock(device="cpu")
+    trainer.validate.return_value = ({"accuracy": 0.0}, 0.0)
+    monkeypatch.setattr(estimators, "Adam", Mock())
+    estimator = estimators.TrainMetricsEstimator(trainer, metric_name=metric, n_estimation_epochs=1)
+
+    assert estimator.estimate(nn.Linear(1, 1)) == 0.0
+    assert estimator.get_metric_history() == [0.0]
