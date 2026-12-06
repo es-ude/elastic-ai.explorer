@@ -416,7 +416,9 @@ the VHDL and synthesis output. The counts estimate pre-placement resource use.
 
 ### Testing the target
 
-Install GHDL and Yosys on PATH. After adding the target dependency, run
+CI uses GHDL 6.0.0 and Yosys 0.33. GHDL 4.1 can emit wider unsigned multipliers
+when translating signed VHDL products to Verilog, increasing mapped DSP usage.
+Put the tools on PATH and install the configured target dependency, then run
 `uv run --no-sync pytest tests/integration_tests/targets/creator_spartan7_s50`
 for the full format matrix, or add `-m 'not spartan7_extended'` for the
 representative cases.

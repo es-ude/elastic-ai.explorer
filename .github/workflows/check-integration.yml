@@ -44,8 +44,14 @@ jobs:
       - name: Install simulation and synthesis tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ghdl yosys
-          ghdl --version
+          sudo apt-get install -y yosys libllvm18 libgnat-13
+          cd "$RUNNER_TEMP"
+          release=ghdl-llvm-6.0.0-ubuntu24.04-x86_64
+          curl --fail --location --retry 3 --remote-name "https://github.com/ghdl/ghdl/releases/download/v6.0.0/$release.tar.gz"
+          echo "e0064cd3d1569e7fca27b186b0d71e80c087de90db4e466ed77dc669a574d8bc  $release.tar.gz" | sha256sum --check
+          tar -xzf "$release.tar.gz"
+          echo "$RUNNER_TEMP/$release/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/$release/bin/ghdl" --version
           yosys -V
       - name: Install Explorer and the configured Creator dependency
         run: |
