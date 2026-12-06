@@ -35,7 +35,8 @@ def synthesize_spartan7(
         )
     (output_dir / "synth.ys").write_text(
         "read_verilog network.v\n"
-        f"synth_xilinx -family xc7 -top {top} -flatten -noiopad -noclkbuf -json mapped.json\n"
+        f"synth_xilinx -family xc7 -top {top} -flatten -noiopad -noclkbuf\n"
+        "write_json mapped.json\n"
         "tee -o yosys_stats.json stat -json -tech xilinx\n",
         encoding="utf-8",
     )
