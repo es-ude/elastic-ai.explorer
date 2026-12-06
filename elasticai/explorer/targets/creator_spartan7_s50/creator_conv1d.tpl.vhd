@@ -36,7 +36,11 @@ architecture rtl of ${layer_name} is
     signal state : state_type := seed_bias;
     signal output_channel : natural range 0 to CHANNELS_OUT - 1 := 0;
     signal position : natural range 0 to LENGTH_OUT - 1 := 0;
-    signal input_channel : natural range 0 to CHANNELS_IN - 1 := 0;
+    -- Advance channel-major addresses with counters so indexing needs no DSP.
+    signal input_base : natural range 0 to (CHANNELS_IN - 1) * LENGTH_IN := 0;
+    signal weight_base : natural range 0 to (CHANNELS_OUT - 1) * WEIGHTS_PER_CHANNEL := 0;
+    signal weight_index : natural range WEIGHTS'range := 0;
+    signal output_index : natural range data'range := 0;
     signal tap : natural range 0 to KERNEL - 1 := 0;
     signal accumulator : wide_word := (others => '0');
 
@@ -58,7 +62,7 @@ architecture rtl of ${layer_name} is
 begin
     -- Channel-major addresses agree with the PyTorch flatten order.
     x_address <= std_logic_vector(to_unsigned(
-        input_channel * LENGTH_IN + position + tap, x_address'length
+        input_base + position + tap, x_address'length
     ));
     done <= '1' when state = finished else '0';
 
@@ -70,38 +74,44 @@ begin
             state <= seed_bias;
             output_channel <= 0;
             position <= 0;
-            input_channel <= 0;
+            input_base <= 0;
+            weight_base <= 0;
+            weight_index <= 0;
+            output_index <= 0;
             tap <= 0;
             accumulator <= (others => '0');
         elsif rising_edge(clock) then
             case state is
                 when seed_bias =>
+                    weight_index <= weight_base;
                     accumulator <= shift_left(to_signed(BIASES(output_channel), accumulator'length), FRAC_WIDTH);
                     state <= accumulate;
 
                 when accumulate =>
-                    weight := to_signed(
-                        WEIGHTS(output_channel * WEIGHTS_PER_CHANNEL + input_channel * KERNEL + tap),
-                        DATA_WIDTH
-                    );
+                    weight := to_signed(WEIGHTS(weight_index), DATA_WIDTH);
                     next_accumulator := accumulator + signed(x) * weight;
                     accumulator <= next_accumulator;
                     if tap < KERNEL - 1 then
                         tap <= tap + 1;
+                        weight_index <= weight_index + 1;
                     else
                         tap <= 0;
-                        if input_channel < CHANNELS_IN - 1 then
-                            input_channel <= input_channel + 1;
+                        if input_base < (CHANNELS_IN - 1) * LENGTH_IN then
+                            input_base <= input_base + LENGTH_IN;
+                            weight_index <= weight_index + 1;
                         else
-                            input_channel <= 0;
-                            data(output_channel * LENGTH_OUT + position) <= cut_down(next_accumulator);
+                            input_base <= 0;
+                            data(output_index) <= cut_down(next_accumulator);
                             state <= seed_bias;
                             if position < LENGTH_OUT - 1 then
                                 position <= position + 1;
+                                output_index <= output_index + 1;
                             else
                                 position <= 0;
                                 if output_channel < CHANNELS_OUT - 1 then
                                     output_channel <= output_channel + 1;
+                                    weight_base <= weight_base + WEIGHTS_PER_CHANNEL;
+                                    output_index <= output_index + 1;
                                 else
                                     state <= finished;
                                 end if;
