@@ -311,10 +311,10 @@ The `elasticai.explorer.targets` package provides target discovery, dependency
 management, and the optional generator verification interface. Its
 `creator_spartan7_s50` subpackage defines the `creator-spartan7-s50` target,
 including its capabilities, layers, VHDL templates, synthesis, and simulation.
-Install the configured Creator dependency and select the target in your project:
+Install the target’s declared Creator revision, including when a different revision is already installed, and select the target in your project:
 
 ```sh
-explorer targets add creator-spartan7-s50
+explorer targets update creator-spartan7-s50
 explorer targets use creator-spartan7-s50
 explorer targets show
 ```

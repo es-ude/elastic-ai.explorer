@@ -49,7 +49,7 @@ jobs:
           yosys -V
       - name: Install Explorer and the configured Creator dependency
         run: |
-          uv run --locked explorer targets add creator-spartan7-s50
+          uv run --locked explorer targets update creator-spartan7-s50
           uv run --no-sync python -c "import elasticai.creator"
       - name: Run software and FPGA integration tests
         run: uv run --no-sync pytest tests/integration_tests -m 'not hardware'
