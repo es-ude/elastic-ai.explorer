@@ -1,13 +1,12 @@
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from logging import Logger
 from numbers import Number
 from pathlib import Path
 from typing import Any
 
 import torch
-from fvcore.nn import FlopCountAnalysis, parameter_count
-from fvcore.nn.jit_handles import get_shape
 from torch.optim.adam import Adam
 
 from elasticai.explorer.platforms.deployment.hw_manager import HWManager, Metric
@@ -16,6 +15,8 @@ from elasticai.explorer.training.trainer import Trainer
 
 
 def lstm_flop_jit(inputs: list[Any], outputs: list[Any]) -> Number:
+    from fvcore.nn.jit_handles import get_shape
+
     def shape_of(x: Any) -> list[int]:
         shape = get_shape(x)
         if shape is None:
@@ -69,6 +70,37 @@ class Estimator(ABC):
     def get_extra_metrics_history(self) -> list[dict[str, float | int]] | None:
         return None
 
+    def estimate_trial(self, model_sample, trial):
+        """Collect a scalar estimate and its histories for the current search trial."""
+        value = self.estimate(model_sample)
+        if isinstance(value, tuple):
+            # Existing estimators can return the histories together with their estimate.
+            return value[0], value[1], value[2] if len(value) == 3 else []
+        return value, self.get_metric_history() or [], self.get_extra_metrics_history() or []
+
+    def missing_metric(self, metric: str) -> float | int:
+        """Resolve a requested secondary metric that the estimate did not return."""
+        raise ValueError(f"{type(self).__name__} did not report metric {metric!r}.")
+
+
+class ValidationAccuracyEstimator(Estimator):
+    """Train a candidate and measure accuracy and loss on its validation split."""
+
+    def __init__(
+        self, trainer_factory: Callable[[torch.nn.Module], Trainer], *, epochs: int, learning_rate: float
+    ) -> None:
+        super().__init__("validation_accuracy", "explorer.ValidationAccuracyEstimator")
+        self.trainer_factory = trainer_factory
+        self.epochs = epochs
+        self.learning_rate = learning_rate
+
+    def estimate(self, model_sample: torch.nn.Module) -> tuple[float, list[float], list[dict]]:
+        trainer = self.trainer_factory(model_sample)
+        trainer.configure_optimizer(Adam(model_sample.parameters(), lr=self.learning_rate))
+        trainer.train(model_sample, epochs=self.epochs, early_stopping=False)
+        metrics, loss = trainer.validate(model_sample)
+        return metrics["accuracy"], [], [{"validation_loss": loss}]
+
 
 class FLOPsEstimator(Estimator):
     def __init__(self, data_sample: torch.Tensor):
@@ -76,6 +108,8 @@ class FLOPsEstimator(Estimator):
         self.data_sample = data_sample
 
     def estimate(self, model_sample: torch.nn.Module) -> float | int:
+        from fvcore.nn import FlopCountAnalysis
+
         handlers = {"aten::sigmoid": None, "aten::lstm": lstm_flop_jit}
         flops = FlopCountAnalysis(model_sample, self.data_sample).set_op_handle(**handlers)
 
@@ -91,7 +125,10 @@ class ParamEstimator(Estimator):
         self.logger: Logger = logging.getLogger()
 
     def estimate(self, model_sample: torch.nn.Module) -> float | int:
-        return parameter_count(model_sample)[""]
+        from fvcore.nn import parameter_count
+
+        param_count = parameter_count(model_sample)[""]
+        return param_count
 
 
 class LatencyEstimator(Estimator):
@@ -153,7 +190,7 @@ class TrainMetricsEstimator(Estimator):
             else:
                 estimate_value = metrics_dict.get(self.metric_name)
 
-            if not estimate_value:
+            if estimate_value is None:
                 err = TypeError(f"Trainer Type does not support {self.metric_name} estimation.")
                 self.logger.error(
                     "%s",
@@ -162,7 +199,7 @@ class TrainMetricsEstimator(Estimator):
                 raise err
 
             self.metric_history.append(estimate_value)
-            self.extra_metrics_history.append(metrics_dict)
+            self.extra_metrics_history.append({**metrics_dict, "validation_loss": loss})
 
         self.logger.info(f"Estimated {self.metric_name} is: {self.metric_history[-1]:.2f}")
         return self.metric_history[-1]

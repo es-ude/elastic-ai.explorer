@@ -137,18 +137,20 @@ def test_applies_zscore_normalization():
     )
 
 
-def test_applies_filtering_and_preserves_shape():
-    signal = np.sin(np.linspace(0, 10, 1000))
-    preprocessing = PreprocessingSample(
-        sample_rate_hz=1000.0,
-        order=("filtering",),
-        filtering=FilteringSample(low_cut_hz=1.0, high_cut_hz=100.0),
-    )
+def test_pipeline_passes_signal_settings_and_sample_rate_to_filter(monkeypatch):
+    signal = np.array([1.0, -1.0])
+    settings = FilteringSample(low_cut_hz=1.0, high_cut_hz=100.0)
+    filtered = np.array([0.5, -0.5])
 
-    result = apply_preprocessing_pipeline(signal, preprocessing)
+    def filter_step(signal, filtering, sample_rate_hz):
+        np.testing.assert_array_equal(signal, [1.0, -1.0])
+        assert filtering == settings
+        assert sample_rate_hz == 1000.0
+        return filtered
 
-    assert result.shape == signal.shape
-    assert np.all(np.isfinite(result))
+    monkeypatch.setattr("elasticai.explorer.preprocessing.methods.apply_filtering", filter_step)
+    pipeline = PreprocessingSample(sample_rate_hz=1000.0, order=("filtering",), filtering=settings)
+    np.testing.assert_array_equal(apply_preprocessing_pipeline(signal, pipeline), filtered)
 
 
 def test_builds_filter_frequencies_for_lowpass():

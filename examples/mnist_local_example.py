@@ -17,8 +17,9 @@ from torchvision import transforms
 from elasticai.explorer import get_path_to_project
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.hw_nas.estimators import ParamEstimator, TrainMetricsEstimator
-from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
+from elasticai.explorer.hw_nas.hw_nas import HWNASParameters
 from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
+from elasticai.explorer.hw_nas.search_space.exhaustive_sampler import ExhaustiveGridSampler
 from elasticai.explorer.knowledge_repository import KnowledgeRepository
 from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
 from elasticai.explorer.training.trainer import SupervisedTrainer, accuracy_fn
@@ -103,8 +104,8 @@ def run_mnist_search(args: argparse.Namespace) -> None:
 
     explorer = Explorer(KnowledgeRepository(), experiment_name=experiment_name)
     explorer.generate_search_space(search_space)
-    top_models = explorer.search(
-        search_strategy=SearchStrategy.GRID_SEARCH,
+    results = explorer.search(
+        sampler=ExhaustiveGridSampler(seed=args.seed),
         optimization_criteria=criteria,
         hw_nas_parameters=HWNASParameters(
             max_search_trials=args.trials,
@@ -112,10 +113,10 @@ def run_mnist_search(args: argparse.Namespace) -> None:
             count_only_completed_trials=True,
         ),
     )
-    if not top_models:
+    if results.winner is None:
         raise RuntimeError("No valid model was found in the search space.")
 
-    model = top_models[0]
+    model = results.winner.build_model()
     trainer = SupervisedTrainer(
         device,
         dataset_spec,

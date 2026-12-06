@@ -1,10 +1,11 @@
 import logging.config
 from pathlib import Path
 import torch
+from optuna.samplers import NSGAIISampler
 
 
 from elasticai.explorer import get_path_to_project
-from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
+from elasticai.explorer.hw_nas.hw_nas import HWNASParameters
 from elasticai.explorer.explorer import Explorer
 
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams
@@ -43,8 +44,8 @@ def search_generate_measure_for_pi(
     dataset_spec = setup_mnist(path_to_test_data)
     criteria_reg = setup_example_optimization_criteria(dataset_spec, device)
 
-    top_models = explorer.search(
-        search_strategy=SearchStrategy.EVOLUTIONARY_SEARCH,
+    results = explorer.search(
+        sampler=NSGAIISampler(),
         optimization_criteria=criteria_reg,
         hw_nas_parameters=HWNASParameters(max_search_trials, top_n_models),
     )
@@ -55,7 +56,7 @@ def search_generate_measure_for_pi(
     explorer.hw_setup_on_target(metric_to_source, dataset_spec)
 
     df = measure_on_device(
-        explorer, top_models, metric_to_source, retrain_epochs, device, dataset_spec
+        explorer, [trial.build_model() for trial in results], metric_to_source, retrain_epochs, device, dataset_spec
     )
 
     logger.info("Summary:\n %s", df)

@@ -55,6 +55,10 @@ in {
     uv_run = "${pkgs-unstable.uv}/bin/uv run --active";
     uv_build = "${pkgs-unstable.uv}/bin/uv build";
   in {
+    "package:build" = {
+      exec = uv_build;
+      after = ["test:fast"];
+    };
     "docs:check" = {
       exec = ''
         export LC_ALL=C  # necessary to run in github action
@@ -78,27 +82,32 @@ in {
     };
     "test:fast" = {
       exec = ''
-        ${uv_run} pytest -m 'not (slow or hardware)'
+        ${uv_run} pytest tests/unit_tests
+      '';
+    };
+    "test:integration" = {
+      exec = ''
+        ${uv_run} pytest tests/integration_tests -m "not hardware"
       '';
     };
     "test:slow" = {
       exec = ''
-        ${uv_run} pytest -m 'slow' --reruns 3
+        ${uv_run} pytest tests/integration_tests -m 'slow and not hardware' --reruns 3
       '';
     };
     "test:hardware" = {
       exec = ''
-        ${uv_run} pytest -m 'hardware' --reruns 3
+        ${uv_run} pytest tests/system_tests tests/integration_tests -m 'hardware' --reruns 3
       '';
     };
     "test:all" = {
       exec = ''
-        ${uv_run} pytest --reruns 3
+        ${uv_run} pytest tests --reruns 3
       '';
     };
     "test:coverage" = {
       exec = ''
-        ${uv_run} coverage run -m pytest -m "not hardware" --reruns 3
+        ${uv_run} coverage run -m pytest tests/unit_tests --reruns 3
       '';
     };
     "check:coverage-report" = {
@@ -132,7 +141,6 @@ in {
     "check:local" = {
       after = [
         "test:fast"
-        "test:slow"
         # "test:hardware"
         "check:python-lint"
         # "check:python-types"

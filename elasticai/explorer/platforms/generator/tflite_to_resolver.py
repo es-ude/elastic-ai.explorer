@@ -1,8 +1,5 @@
 from pathlib import Path
 
-import tflite
-from tflite.Model import Model
-
 # Mapping from TFLite builtin op name -> MicroMutableOpResolver method
 OP_TO_RESOLVER = {
     "ADD": "AddAdd",
@@ -48,6 +45,9 @@ OP_TO_RESOLVER = {
 
 
 def get_tflite_ops(model_path):
+    import tflite
+    from tflite.Model import Model
+
     with open(model_path, "rb") as f:
         buf = f.read()
     model = Model.GetRootAs(buf, 0)

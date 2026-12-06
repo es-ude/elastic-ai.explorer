@@ -2,12 +2,13 @@ import logging
 from abc import abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Union
 
 import numpy as np
-import pandas as pd
 from torch.utils.data import Dataset
-from torchvision.datasets import MNIST
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 logger = logging.getLogger("explorer.data")
 
@@ -62,6 +63,8 @@ class MNISTWrapper(RootedDataset):
         **kwargs,
     ) -> None:
         super().__init__(root, transform, target_transform, *args, **kwargs)
+
+        from torchvision.datasets import MNIST
 
         self.dataset = MNIST(
             root=self.root,
@@ -125,7 +128,8 @@ class MultivariateTimeseriesDataset(RootedDataset):
         pass
 
     @staticmethod
-    def read_data(file_path: Path) -> pd.DataFrame:
+    def read_data(file_path: Path) -> "pd.DataFrame":
+        import pandas as pd
 
         match file_path.suffix:
             case ".feather":

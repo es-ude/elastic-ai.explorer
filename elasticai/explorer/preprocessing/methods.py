@@ -1,6 +1,5 @@
 import numpy as np
 from elasticai.preprocessor.downsampling import augmentation_downsampling
-from elasticai.preprocessor.filter import Filtering, SettingsFilter
 from elasticai.preprocessor.normalization import DataNormalization, SettingsNormalization
 
 from elasticai.explorer.preprocessing.types import (
@@ -88,6 +87,9 @@ def apply_filtering(
     filtering: FilteringSample,
     sample_rate_hz: float,
 ) -> np.ndarray:
+    # The filter backend imports SciPy and Matplotlib even for non-plotting use.
+    from elasticai.preprocessor.filter import Filtering, SettingsFilter
+
     dsp_filter = Filtering(
         settings=SettingsFilter(
             gain=filtering.gain,

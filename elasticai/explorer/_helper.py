@@ -16,14 +16,21 @@ def get_path_to_project(new_folder: str = "") -> Path:
         current = current.parent
     return (current / new_folder).resolve().absolute()
 
+
 def get_path_to_crosscompile_environments() -> Path:
-    return get_path_to_project("crosscompile-environments")
+    project_environments = get_path_to_project("crosscompile-environments")
+    if project_environments.is_dir():
+        return project_environments
+    return Path(__file__).resolve().parents[2] / "crosscompile-environments"
+
 
 def get_path_to_pico_environment() -> Path:
     return get_path_to_crosscompile_environments() / "pico"
 
+
 def get_path_to_rbpi_environment() -> Path:
     return get_path_to_crosscompile_environments() / "rbpi"
+
 
 def get_path_to_experiments() -> Path:
     return get_path_to_project("experiments")
