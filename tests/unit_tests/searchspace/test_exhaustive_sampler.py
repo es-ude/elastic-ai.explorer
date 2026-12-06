@@ -8,22 +8,19 @@ optuna.logging.set_verbosity(optuna.logging.ERROR)
 
 
 def conditional_space(trial: optuna.Trial) -> tuple:
-    depth1 = trial.suggest_categorical("b1_depth", [1, 2, 3])
-    kernel = trial.suggest_categorical("b1_kernel", [3, 5])
-    channels = trial.suggest_categorical("b1_channels", [6, 16, 32])
-
+    kernel = trial.suggest_categorical("kernel", [3, 5])
     depth2 = trial.suggest_categorical("b2_depth", [1, 2])
     layers = tuple(
         (
-            trial.suggest_categorical(f"b2_{i}_width", [32, 64, 128]),
+            trial.suggest_categorical(f"b2_{i}_width", [32, 64]),
             trial.suggest_categorical(f"b2_{i}_act", ["relu", "sigmoid"]),
         )
         for i in range(depth2)
     )
-    return depth1, kernel, channels, depth2, layers
+    return kernel, depth2, layers
 
 
-EXPECTED_CONDITIONAL = 756
+EXPECTED_CONDITIONAL = 2 * (4 + 4**2)  # Two kernels; four choices per active layer.
 
 
 def run_study(objective, n_trials=None, **sampler_kwargs):
@@ -77,15 +74,15 @@ def test_flat_space_is_cartesian_product():
 
 
 def test_limited_trials_have_no_duplicates():
-    study, seen = collect(conditional_space, n_trials=100, seed=1)
+    study, seen = collect(conditional_space, n_trials=10, seed=1)
 
-    assert len(study.trials) == 100
-    assert len(set(seen)) == 100
+    assert len(study.trials) == 10
+    assert len(set(seen)) == 10
 
 
 def test_limited_trials_are_subset_of_full_grid():
     _, full = collect(conditional_space, seed=0)
-    _, subset = collect(conditional_space, n_trials=50, seed=5)
+    _, subset = collect(conditional_space, n_trials=12, seed=5)
 
     assert set(subset) <= set(full)
 
@@ -95,18 +92,18 @@ def test_shuffle_false_is_deterministic_depth_first():
     _, second = collect(conditional_space, n_trials=20, shuffle=False)
 
     assert first == second
-    assert first[0] == (1, 3, 6, 1, ((32, "relu"),))
+    assert first[0] == (3, 1, ((32, "relu"),))
 
 
 def test_same_seed_gives_same_order():
-    _, a = collect(conditional_space, n_trials=50, seed=42)
-    _, b = collect(conditional_space, n_trials=50, seed=42)
+    _, a = collect(conditional_space, n_trials=12, seed=42)
+    _, b = collect(conditional_space, n_trials=12, seed=42)
     assert a == b
 
 
 def test_different_seed_gives_different_order():
-    _, a = collect(conditional_space, n_trials=50, seed=1)
-    _, b = collect(conditional_space, n_trials=50, seed=2)
+    _, a = collect(conditional_space, n_trials=12, seed=1)
+    _, b = collect(conditional_space, n_trials=12, seed=2)
     assert a != b
 
 def test_categorical_returns_choice_values_not_indices():

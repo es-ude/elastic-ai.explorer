@@ -23,6 +23,8 @@ class OptunaSearchConfig:
     directions: tuple[StudyDirection, ...]
     max_search_trials: int | None = None
     count_only_completed_trials: bool = False
+    target_provenance: dict[str, str | None] | None = None
+    prepare_worker_objective: Callable[[OptimizationObjective], OptimizationObjective] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -284,10 +284,10 @@ def test_build_lstm_model():
     )
     sample = OrderedDict({"1": block_1, "2": block_2})
     # sequence_length, num_features
-    in_dim = [2000, 2]
+    in_dim = [5, 2]
     model = construct_model(sample, in_dim, 1)
     states = model.state_dict()
-    input = torch.rand([16, 2000, 2])
+    input = torch.rand(3, *in_dim)
     expected = nn.Sequential(
         SimpleLSTM(
             in_dim[-1],

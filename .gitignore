@@ -225,3 +225,4 @@ cython_debug/
 resolver_ops.h
 .dual-graph/
 hpc/*.sif
+.elasticai-explorer/

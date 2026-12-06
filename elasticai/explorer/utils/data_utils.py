@@ -1,10 +1,10 @@
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
-from torchvision import datasets
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 def save_list_to_json(list: list, path_to_dir: Path, filename: str):
@@ -24,12 +24,16 @@ def load_json(path_to_json: Path | str) -> Any:
         return json.load(f)
 
 
-def read_csv(csv_path) -> pd.DataFrame:
+def read_csv(csv_path) -> "pd.DataFrame":
+    import pandas as pd
+
     return pd.read_csv(csv_path)
 
 
 def setup_mnist_for_cpp(root_dir_mnist: Path, root_dir_cpp_mnist: Path, transf: Any):
-    mnist_test = datasets.MNIST(root=root_dir_mnist, train=False, download=True, transform=transf)
+    from torchvision.datasets import MNIST
+
+    mnist_test = MNIST(root=root_dir_mnist, train=False, download=True, transform=transf)
     images = []
     labels = []
 

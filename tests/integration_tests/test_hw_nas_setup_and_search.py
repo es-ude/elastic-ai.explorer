@@ -105,12 +105,12 @@ class TestHWNasSetupAndSearch:
             self.optimization_criteria.register_hard_constraint(
                 estimator=ParamEstimator(), operator=operator.lt, value=0
             )
-        top_k_models = self.RPI5explorer.search(
+        results = self.RPI5explorer.search(
             sampler=sampler,
             optimization_criteria=self.optimization_criteria,
             hw_nas_parameters=HWNASParameters(2, 2),
         )
-        assert len(top_k_models) == expected
+        assert len(results.top_trials) == expected
 
     @pytest.mark.hardware
     def test_generate_for_hw_platform(self):

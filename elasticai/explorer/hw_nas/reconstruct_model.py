@@ -6,9 +6,12 @@ from optuna.trial import FixedTrial
 from torch import nn
 
 from elasticai.explorer.hw_nas.hw_nas import sample_and_create_model
+from elasticai.explorer.hw_nas.search_space.capabilities import TargetCapabilities
 
 
-def reconstruct_model_from_json(file2json: Path, file2search: Path) -> nn.Sequential:
+def reconstruct_model_from_json(
+    file2json: Path, file2search: Path, *, capabilities: TargetCapabilities | None = None
+) -> nn.Sequential:
     """Reconstructing the model from explored model search defined in json file
     :param file2json:       Path to json file with model parameters
     :param file2search:     Path to yaml file with search space
@@ -25,4 +28,4 @@ def reconstruct_model_from_json(file2json: Path, file2search: Path) -> nn.Sequen
         search = yaml.safe_load(f1)
 
     fixed_trial = FixedTrial(params=data, number=0)
-    return sample_and_create_model(trial=fixed_trial, search_space=search)
+    return sample_and_create_model(trial=fixed_trial, search_space=search, capabilities=capabilities)

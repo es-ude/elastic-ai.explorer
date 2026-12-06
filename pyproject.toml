@@ -26,6 +26,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.scripts]
+explorer = "elasticai.explorer.cli:main"
+
 [dependency-groups]
 dev = [
   "black>=25.1.0",
@@ -98,7 +101,6 @@ namespaces = false
 [tool.hatch.build.targets.wheel]
 packages = ["elasticai", "crosscompile-environments"]
 exclude = [".venv", "examples", "tests", "**/*_test.py"]
-only-packages = true
 
 [tool.pylint]
 line-length = 88
@@ -113,7 +115,7 @@ markers = ["hardware: slow system tests using the hardware deployment on real ta
 minversion = "9.0"
 python_files = ["*_test.py", "test_*.py"]
 pythonpath = ["."]
-testpaths = ["tests/*"]
+testpaths = ["tests/unit_tests"]
 
 [tool.ruff]
 include = [

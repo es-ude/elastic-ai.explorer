@@ -1,0 +1,45 @@
+name: Integration tests
+
+on:
+  pull_request:
+    paths:
+      - 'elasticai/**'
+      - 'tests/**'
+      - 'crosscompile-environments/**'
+      - 'conftest.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/actions/setup-uv/**'
+      - '.github/workflows/check-integration.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'elasticai/**'
+      - 'tests/**'
+      - 'crosscompile-environments/**'
+      - 'conftest.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/actions/setup-uv/**'
+      - '.github/workflows/check-integration.yml'
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-uv
+      - name: Run software integration tests
+        run: uv run --locked pytest tests/integration_tests -m 'not hardware'

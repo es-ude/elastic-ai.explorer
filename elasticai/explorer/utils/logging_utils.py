@@ -1,6 +1,6 @@
 from dataclasses import asdict, is_dataclass
 
-from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
+from elasticai.explorer.hw_nas.optimization_criteria import SearchCriteria
 
 
 def dataclass_instance_to_toml(
@@ -26,7 +26,7 @@ def dataclass_instance_to_toml(
     return "\n".join(lines)
 
 
-def opt_crit_registry_to_toml(reg: OptimizationCriteria) -> str:
+def opt_crit_registry_to_toml(reg: SearchCriteria) -> str:
     chunks: list[str] = []
 
     for est in reg.get_estimators():

@@ -38,7 +38,7 @@ class ToLinearAdapter(nn.Module):
 
     @staticmethod
     def infer_output_shape(input_shape: int | list) -> int | list:
-        if isinstance(input_shape, list):
+        if isinstance(input_shape, (list, tuple)):
             return math.prod(input_shape)
         else:
             return input_shape

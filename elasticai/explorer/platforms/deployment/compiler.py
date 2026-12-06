@@ -3,8 +3,6 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
-from python_on_whales import docker
-
 from elasticai.explorer import get_path_to_rbpi_environment
 from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.libtorch_installer import install_libtorch
@@ -49,10 +47,14 @@ class RPICompiler(Compiler):
         self._ensure_libtorch()
 
     def is_setup(self) -> bool:
+        from python_on_whales import docker
+
         return bool(docker.images(self.image_name))
 
     # todo: docker image in docker_registry
     def setup(self) -> None:
+        from python_on_whales import docker
+
         self.logger.info("Crosscompiler has not been Setup. Setup Crosscompiler...")
         docker.build(self.context_path, file=self.path_to_dockerfile, tags=self.image_name)
         self.logger.debug("Crosscompiler available now.")
@@ -68,6 +70,8 @@ class RPICompiler(Compiler):
         install_libtorch(self.target_platform, install_locally=True)
 
     def compile_code(self, source: Path) -> Path:
+        from python_on_whales import docker
+
         docker.build(
             self.context_path,
             file=self.context_path / "Dockerfile.picross",
@@ -96,9 +100,12 @@ class PicoCompiler(Compiler):
             self.setup()
 
     def is_setup(self) -> bool:
+        from python_on_whales import docker
+
         return bool(docker.images(self.image_name))
 
     def setup(self) -> None:
+        from python_on_whales import docker
 
         docker.build(
             context_path=self.context_path,
@@ -110,6 +117,7 @@ class PicoCompiler(Compiler):
         )
 
     def compile_code(self, source: Path) -> Path:
+        from python_on_whales import docker
 
         docker.build(
             context_path=self.context_path,

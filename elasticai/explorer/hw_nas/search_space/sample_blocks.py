@@ -5,7 +5,7 @@ from typing import Any
 
 from yaml.error import YAMLError
 
-from elasticai.explorer.hw_nas.search_space.registry import COMPOSITE_REGISTRY
+from elasticai.explorer.hw_nas.search_space.capabilities import TargetCapabilities
 
 
 class RepeatType(Enum):
@@ -25,10 +25,6 @@ FORCED_PARAMS = {
     "lstm": ["hidden_size"],
     "conv1d": ["out_channels"],
 }
-
-
-def is_composite_op(op: str) -> bool:
-    return op in COMPOSITE_REGISTRY
 
 
 def parse_search_param(
@@ -61,7 +57,7 @@ def parse_search_param(
 
 
 class Sampler:
-    def __init__(self, trial, scope=""):
+    def __init__(self, trial, scope="", *, capabilities: TargetCapabilities | None = None):
         self.trial = trial
         self.scope = scope
         self.default_op_params = {}
@@ -69,6 +65,12 @@ class Sampler:
         self.param_cache = {}
         self.block_cache = {}
         self.composite_cache = {}
+        self.composites = {}
+        self.forced_params = (
+            FORCED_PARAMS
+            if capabilities is None
+            else {name: spec.output_parameters for name, spec in capabilities.operations.items()}
+        )
 
     def scoped(self, name: str) -> str:
         return f"{self.scope}/{name}" if self.scope else name
@@ -78,6 +80,8 @@ class Sampler:
         child.default_op_params = self.default_op_params
         child.composite_cache = self.composite_cache
         child.block_cache = self.block_cache
+        child.composites = self.composites
+        child.forced_params = self.forced_params
         return child
 
     def get_factory(self, repeat_type, block_identifier, block_params):
@@ -90,14 +94,13 @@ class Sampler:
         else:
             raise TypeError(f"Unsupported repeat type {repeat_type}")
 
-    def construct_sample(self, search_space: dict):
+    def construct_sample(self, search_space: dict, *, final: bool = True):
         model = OrderedDict()
 
         if "default_op_params" in search_space:
             self.default_op_params = search_space["default_op_params"]
 
-        if "composites" in search_space:
-            COMPOSITE_REGISTRY.update(search_space["composites"])
+        self.composites = {**self.composites, **search_space.get("composites", {})}
 
         sequence = search_space["sequence"]
         total_blocks = len(sequence)
@@ -112,7 +115,7 @@ class Sampler:
                 continue
             block_sampler = self.child(f"block_{block_id}")
             factory = block_sampler.get_factory(repeat_type, block_id, block)
-            is_last_block = block_idx == total_blocks - 1
+            is_last_block = final and block_idx == total_blocks - 1
             block_instance = Block(
                 block_sampler,
                 block_id,
@@ -187,8 +190,8 @@ class Block:
             op = self.factory.sampleOperation(layer_sampler)
             if op == "identity":
                 continue
-            if is_composite_op(op):
-                composite_space = COMPOSITE_REGISTRY[op]
+            if op in self.sampler.composites:
+                composite_space = self.sampler.composites[op]
                 cache_key = (self.sampler.scope, op)
 
                 if self.repeat_block:
@@ -196,6 +199,7 @@ class Block:
                         composite_sampler = layer_sampler.child(op)
                         self.sampler.block_cache[cache_key] = composite_sampler.construct_sample(
                             composite_space,
+                            final=last_layer_flag,
                         )
                     composite_sample = self.sampler.block_cache[cache_key]
 
@@ -203,12 +207,15 @@ class Block:
                     if cache_key not in self.sampler.composite_cache:
                         composite_sampler = layer_sampler.child(op)
                         self.sampler.composite_cache[cache_key] = composite_sampler.construct_sample(
-                            composite_space
+                            composite_space,
+                            final=last_layer_flag,
                         )
                     composite_sample = self.sampler.composite_cache[cache_key]
                 else:
                     composite_sampler = layer_sampler.child(op)
-                    composite_sample = composite_sampler.construct_sample(composite_space)
+                    composite_sample = composite_sampler.construct_sample(
+                        composite_space, final=last_layer_flag
+                    )
 
                 for cb, layers in composite_sample.items():
                     for k, v in layers.items():
@@ -290,9 +297,8 @@ class RepeatParams(ParamCandidates):
         if op not in self.cache:
             params = {}
             for p, cfg in self.find_params(op).items():
-                if layer_ctx.is_last_layer and layer_ctx.is_last_block and op in FORCED_PARAMS:
-                    if p in FORCED_PARAMS[op]:
-                        continue
+                if layer_ctx.is_last_model_layer and p in sampler.forced_params.get(op, ()):
+                    continue
                 params[p] = parse_search_param(
                     sampler.trial,
                     sampler.scoped(f"{op}/{p}"),
@@ -307,9 +313,8 @@ class VaryParams(ParamCandidates):
     def sample(self, sampler: Sampler, op: str, layer_ctx: LayerContext) -> dict:
         params = {}
         for p in self.find_params(op):
-            if layer_ctx.is_last_layer and layer_ctx.is_last_block and op in FORCED_PARAMS:
-                if p in FORCED_PARAMS[op]:
-                    continue
+            if layer_ctx.is_last_model_layer and p in sampler.forced_params.get(op, ()):
+                continue
             params[p] = parse_search_param(
                 sampler.trial,
                 sampler.scoped(f"{op}/{p}"),
