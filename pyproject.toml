@@ -111,7 +111,7 @@ disable = "C0115, C0116, C0114, E0015, W0621"
 
 [tool.pytest]
 addopts = ["--import-mode=importlib", "-s"]
-markers = ["hardware: slow system tests using the hardware deployment on real targets", "slow: possibly slow running integration tests including hw simulation or search space"]
+markers = ["spartan7_extended: extended Spartan-7 regression matrix", "hardware: slow system tests using the hardware deployment on real targets", "slow: possibly slow running integration tests including hw simulation or search space"]
 minversion = "9.0"
 python_files = ["*_test.py", "test_*.py"]
 pythonpath = ["."]

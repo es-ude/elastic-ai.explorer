@@ -11,9 +11,12 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-uv
+      - name: Install Explorer and the configured Creator dependency
+        run: |
+          uv run --locked explorer targets update creator-spartan7-s50
       - name: Run unit tests with coverage
         run: |
-          uv run --locked coverage run -m pytest tests/unit_tests
+          uv run --no-sync coverage run -m pytest tests/unit_tests
           uv run --no-sync coverage report -m
           uv run --no-sync coverage xml
       - name: Post coverage to PR
