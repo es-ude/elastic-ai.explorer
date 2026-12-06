@@ -41,5 +41,15 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-uv
-      - name: Run software integration tests
-        run: uv run --locked pytest tests/integration_tests -m 'not hardware'
+      - name: Install simulation and synthesis tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ghdl yosys
+          ghdl --version
+          yosys -V
+      - name: Install Explorer and the configured Creator dependency
+        run: |
+          uv run --locked explorer targets add creator-spartan7-s50
+          uv run --no-sync python -c "import elasticai.creator"
+      - name: Run software and FPGA integration tests
+        run: uv run --no-sync pytest tests/integration_tests -m 'not hardware'

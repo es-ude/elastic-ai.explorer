@@ -1,0 +1,126 @@
+[target]
+id = "creator-spartan7-s50"
+description = "AMD Spartan-7 XC7S50 with elasticAI.creator VHDL export"
+generator = ".spartan7:CreatorSpartan7S50Generator"
+resource_estimator = ".fpga_resources:Spartan7ResourcePredictor"
+required_tools = ["ghdl", "yosys"]
+revision_provider = "dependency"
+validate_model = "generator"
+
+[dependency]
+package = "elasticai.creator"
+git_url = "https://github.com/es-ude/elastic-ai.creator.git"
+revision = "8a19b0522fab308f555109ad27dfe9dd289a5051"
+
+[formats]
+choices = ".creator_capabilities:fixed_point_choices"
+default = "8.4"
+network_key = "creator_fixed_point"
+layer_key = "creator_layer_formats"
+trial_key = "fixed_point"
+adapter = ".creator_fixed_point:Spartan7Requantize"
+
+[operations]
+include = ["identity"]
+
+[operations.linear]
+standard = "linear"
+builder = ".creator_capabilities:NativeLinearLayer"
+uses_format = true
+parameters.width = { min_value = 2, value_type = "int", required = true }
+parameters.bias = { value_type = "bool" }
+
+[operations.creator_linear]
+builder = ".creator_builders:CreatorLinearLayer"
+uses_format = true
+output_parameters = ["width"]
+parameters.width = { min_value = 2, value_type = "int", required = true }
+
+[operations.relu]
+builder = ".creator_capabilities:FixedPointReLULayer"
+uses_format = true
+
+[operations.creator_relu]
+builder = ".creator_builders:CreatorReLULayer"
+uses_format = true
+
+[operations.creator_hard_tanh]
+builder = ".creator_builders:CreatorHardTanhLayer"
+uses_format = true
+
+[operations.creator_hard_sigmoid]
+builder = ".creator_builders:CreatorHardSigmoidLayer"
+uses_format = true
+allowed_formats = ".creator_capabilities:hard_sigmoid_formats"
+
+[operations.creator_lut_sigmoid]
+builder = ".creator_builders:CreatorLookupSigmoidLayer"
+uses_format = true
+
+[operations.creator_lut_tanh]
+builder = ".creator_builders:CreatorLookupTanhLayer"
+uses_format = true
+
+[operations.creator_lut_silu]
+builder = ".creator_builders:CreatorLookupSiLULayer"
+uses_format = true
+
+[operations.creator_batch_normed_linear]
+builder = ".creator_dense:CreatorBatchNormedLinearLayer"
+uses_format = true
+output_parameters = ["width"]
+parameters.width = { min_value = 2, value_type = "int", required = true }
+parameters.bias = { value_type = "bool" }
+parameters.bn_eps = { min_value = 0 }
+parameters.bn_momentum = { min_value = 0, max_value = 1 }
+parameters.bn_affine = { value_type = "bool" }
+
+[operations.creator_buffered_identity]
+builder = ".creator_dense:CreatorBufferedIdentityLayer"
+uses_format = true
+
+[operations.creator_bufferless_identity]
+builder = ".creator_dense:CreatorBufferlessIdentityLayer"
+uses_format = true
+
+[operations.creator_conv1d]
+builder = ".creator_sequences:CreatorConv1dLayer"
+uses_format = true
+output_parameters = ["out_channels"]
+parameters.out_channels = { min_value = 1, value_type = "int", required = true }
+parameters.kernel_size = { min_value = 1, value_type = "int", required = true }
+parameters.bias = { value_type = "bool" }
+
+[operations.creator_batch_normed_conv1d]
+builder = ".creator_sequences:CreatorBatchNormedConv1dLayer"
+uses_format = true
+output_parameters = ["out_channels"]
+parameters.out_channels = { min_value = 1, value_type = "int", required = true }
+parameters.kernel_size = { min_value = 1, value_type = "int", required = true }
+parameters.bias = { value_type = "bool" }
+parameters.bn_eps = { min_value = 0 }
+parameters.bn_momentum = { min_value = 0, max_value = 1 }
+parameters.bn_affine = { value_type = "bool" }
+
+[operations.creator_lstm_network]
+builder = ".creator_lstm:CreatorLSTMNetworkLayer"
+uses_format = true
+allowed_formats = ".creator_capabilities:hard_sigmoid_formats"
+standalone = true
+parameters.hidden_size = { min_value = 2, value_type = "int", required = true }
+parameters.bias = { value_type = "bool" }
+
+[[adapters]]
+from = "*"
+to = "linear"
+builder = "elasticai.explorer.hw_nas.search_space.layer_adapter:ToLinearAdapter"
+
+[[adapters]]
+from = "*"
+to = "creator_linear"
+builder = "elasticai.explorer.hw_nas.search_space.layer_adapter:ToLinearAdapter"
+
+[[adapters]]
+from = "*"
+to = "creator_batch_normed_linear"
+builder = "elasticai.explorer.hw_nas.search_space.layer_adapter:ToLinearAdapter"

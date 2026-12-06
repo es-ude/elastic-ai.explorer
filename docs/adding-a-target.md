@@ -101,4 +101,4 @@ References use `.module:symbol` for code inside your target or `package.module:s
 - **Search:** run a small search with one supported candidate and check the returned model's layers and output shape. Try an undeclared operation to check that validation identifies it before training.
 - **Export:** export the evaluated model with a representative input, reload or run the artifact in the target runtime, and compare its output with the model. For a generator that exposes verification, exercise its `verify()` method. If you distribute a wheel, repeat discovery and export from that wheel to catch missing descriptors or runtime assets.
 
-The [PyTorch descriptor](../elasticai/explorer/targets/pytorch/target.toml) shows a target composed entirely of standard search operations.
+The [PyTorch descriptor](../elasticai/explorer/targets/pytorch/target.toml) shows a target composed entirely of standard search operations. The [Creator Spartan-7 descriptor](../elasticai/explorer/targets/creator_spartan7_s50/target.toml) shows custom layers, format providers, adapters, model validation, and a synthesis-backed resource estimator together.

@@ -305,6 +305,122 @@ inference_model = torch.export.load(path).module()
 prediction = inference_model(sample.cpu().unsqueeze(0))
 ```
 
+## Spartan-7 XC7S50 export and synthesis
+
+The `elasticai.explorer.targets` package provides target discovery, dependency
+management, and the optional generator verification interface. Its
+`creator_spartan7_s50` subpackage defines the `creator-spartan7-s50` target,
+including its capabilities, layers, VHDL templates, synthesis, and simulation.
+Install the configured Creator dependency and select the target in your project:
+
+```sh
+explorer targets add creator-spartan7-s50
+explorer targets use creator-spartan7-s50
+explorer targets show
+```
+
+```python
+from elasticai.explorer import Explorer, KnowledgeRepository
+
+explorer = Explorer(KnowledgeRepository())
+explorer.choose_target_hw("creator-spartan7-s50")
+# Use a trained MLP and a DatasetSpecification with flat inputs.
+bundle = explorer.generate_for_hw_platform(model, "fpga_mlp", dataset_spec)
+```
+
+The generator copies trained weights and biases and writes them into VHDL
+ROMs using the model's signed fixed-point format. Plain PyTorch Linear/ReLU
+models default to eight bits with four fractional bits. The bundle includes
+the RTL, a manifest, and a Vivado synthesis
+script. The default part is `xc7s50csga324-1` with a 20 ns clock constraint.
+To select a different XC7S50 package or clock, instantiate
+`CreatorSpartan7S50Generator(part=..., clock_period_ns=...)` directly and call
+its `generate(model, path, input_sample)` method.
+
+The selected target exposes its supported YAML operation names through
+`explorer.target_capabilities.operations`. This includes the dense
+`creator_linear` and `creator_batch_normed_linear` builders,
+`creator_buffered_identity` and `creator_bufferless_identity` for hardware
+pass-through blocks, and the ReLU, hard tanh, hard sigmoid, and lookup
+activations. For channel-first inputs shaped `[channels, signal_length]`, the
+target exposes `creator_conv1d` and `creator_batch_normed_conv1d` with
+searchable kernel size and output channels. The `creator_lstm_network` operation
+uses inputs shaped `[sequence_length, input_size]` and combines a recurrent
+layer with a dense output head. It must be the search space's sole operation
+with depth 1, which can be wrapped in a single-block composite.
+
+Use an integer input width for flat vectors and give intermediate
+`creator_linear` layers a `width` choice.
+The last dense layer uses the search space's output width. The numeric format
+defaults to eight bits with four fractional bits. Set the top-level
+`creator_fixed_point: ["6.3", "8.4"]` to sample a format once for the whole
+network, or set `creator_layer_formats: ["8.4", "10.5", "12.6"]` to sample
+formats for layers individually. Each string gives total and fractional
+bits for signed values.
+Use `op_candidates: linear` for standard PyTorch dense layers (searchable `width`
+and optional `bias`). Training uses floating-point arithmetic and the generator
+quantizes the learned parameters to the selected format at export. Use
+`creator_linear` to train with the FPGA MAC arithmetic.
+Use `op_candidates: relu` to train with a standard PyTorch ReLU. It preserves
+values on its input grid. Explorer inserts a converter when the search selects
+a different format. The generator converts the activation to a Creator ReLU at export.
+Put input features on the sampled grid before training and inference.
+Hard tanh and hard sigmoid use combinational RTL to match the dense layers'
+data handshake. Hard sigmoid requires a format that represents +3. The lookup
+activations use Creator's table values and bins, sampled every 0.5 across the
+supported interval. Explorer's `creator_linear` keeps Creator's
+design export and uses the VHDL MAC arithmetic in its Python forward pass:
+bias is accumulated before half-LSB rounding, with the same fixed-width
+accumulator and narrowing as the RTL. A differentiable dense operation supplies
+the training gradients. The exporter writes the quantized weights and biases
+used by the forward pass.
+
+```sh
+vivado -mode batch -source /path/to/fpga_mlp/synthesize.tcl
+```
+
+This script performs out-of-context synthesis and writes utilization and timing
+reports plus a design checkpoint. The exported top is a neural network core
+with an addressed input/output interface. A physical board needs a board-specific
+top-level wrapper, pin constraints, and a programming and measurement adapter.
+
+Alternatively, `synthesize_spartan7(bundle, output_dir)` from
+`elasticai.explorer.targets.creator_spartan7_s50.spartan7_synthesis` uses GHDL and Yosys
+for out-of-context Xilinx 7-series mapping. It returns logic LUT, distributed
+RAM, DSP48E1, RAMB18E1, and RAMB36E1 counts and saves the mapped netlist and logs.
+The output directory must be new. Pass `ghdl=` or `yosys=` to choose different
+executables.
+
+Use `Spartan7ResourcePredictor` from `elasticai.explorer.targets.creator_spartan7_s50.fpga_resources`
+as an Explorer estimator. It exports and synthesizes the supplied model once.
+The default constraint metric is `predicted_dsp48e1`. Set `metric=` to a
+different resource name to constrain that count instead. The summary and per-cell counts
+are recorded on the trial, including trials pruned by a hard budget.
+
+```python
+import operator
+from elasticai.explorer import KnowledgeRepository
+from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
+
+criteria = OptimizationCriteria()
+target = KnowledgeRepository().load_target("creator-spartan7-s50")
+predictor = target.resource_estimator(input_sample)
+criteria.register_hard_constraint(predictor, operator.le, 2, metric="predicted_dsp48e1")
+```
+
+Predict after candidate training so that the mapped ROM contents correspond to
+the weights being scored. For a search that trains outside the criteria,
+call `evaluate_model(trial, trained_model, criteria)`. By default the predictor
+cleans up temporary artifacts. Pass a new per-trial `bundle=` path to retain
+the VHDL and synthesis output. The counts estimate pre-placement resource use.
+
+### Testing the target
+
+Install GHDL and Yosys on PATH. After adding the target dependency, run
+`uv run --no-sync pytest tests/integration_tests/targets/creator_spartan7_s50`
+for the full format matrix, or add `-m 'not spartan7_extended'` for the
+representative cases.
+
 ## Examples 
 For the full workflow from HW-NAS to on-device measurements, see the examples folder.
 
