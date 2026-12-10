@@ -48,16 +48,16 @@ class LibTorchInstaller:
     @staticmethod
     def extract(origin: Path, destination: Path):
         with tarfile.open(origin) as tf:
-            tf.extractall(destination, filter='data')
+            tf.extractall(destination, filter="data")
 
     @property
     def _remote_install_command(self) -> str:
         return (
-            'set -e && '
+            "set -e && "
             'TMP="$(mktemp -d)" && '
             f'tar xzf ~/{self.archive.name} -C "$TMP" && '
-            'sudo rm -rf /code/libtorch && '
-            'sudo mkdir -p /code && '
+            "sudo rm -rf /code/libtorch && "
+            "sudo mkdir -p /code && "
             f'sudo mv "$TMP/libtorch" /code/libtorch && '
             f'rm -rf "$TMP" ~/{self.archive.name}'
         )
@@ -68,11 +68,9 @@ LIBTORCH_ARCHIVES: dict[PlatformID, LibTorchArchive] = {
         tag="rpi4-libtorch",
         name="libtorch-v2.5.1-rpi4-bookworm.tar.gz",
     ),
-    PlatformID.RPI5: LibTorchArchive(
-        tag="rpi5-libtorch",
-        name="libtorch-v2.6.0-rpi5-bookworm.tar.gz"
-    )
+    PlatformID.RPI5: LibTorchArchive(tag="rpi5-libtorch", name="libtorch-v2.6.0-rpi5-bookworm.tar.gz"),
 }
+
 
 def install_libtorch(
     platform: PlatformID,
@@ -81,6 +79,7 @@ def install_libtorch(
 ) -> None:
     installer = LibTorchInstaller(LIBTORCH_ARCHIVES[platform])
     installer.install(install_locally=install_locally, pi_host=pi_host)
+
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -93,17 +92,20 @@ def _parse_args() -> argparse.Namespace:
         help="Target hardware platform ('rpi4' or 'rpi5')",
     )
     parser.add_argument(
-        "--docker", "-d",
+        "--docker",
+        "-d",
         action="store_true",
         help="Extract into Docker build context",
     )
     parser.add_argument(
-        "--pi-host", "-H",
+        "--pi-host",
+        "-H",
         metavar="HOST",
         help="Pi hostname for SSH installation",
     )
     parser.add_argument(
-        "--pi-user", "-u",
+        "--pi-user",
+        "-u",
         metavar="USER",
         help="Pi SSH username",
     )
@@ -128,11 +130,7 @@ if __name__ == "__main__":
     install_libtorch(
         platform=PlatformID(args.hw_platform),
         install_locally=args.docker,
-        pi_host=RPiHost(
-            params=SSHParams(
-                hostname=args.pi_host,
-                username=args.pi_user
-            )
-        )
-        if args.pi_host is not None else None
+        pi_host=RPiHost(params=SSHParams(hostname=args.pi_host, username=args.pi_user))
+        if args.pi_host is not None
+        else None,
     )

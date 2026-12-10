@@ -1,6 +1,5 @@
 from pathlib import Path
 from typing import List
-import torch
 from torch import nn
 from torchvision.transforms import transforms
 from elasticai.explorer.explorer import Explorer
@@ -68,8 +67,7 @@ def setup_knowledge_repository() -> KnowledgeRepository:
 
 def setup_example_optimization_criteria(dataset_spec, device) -> OptimizationCriteria:
     criteria = OptimizationCriteria()
-    data_sample = torch.randn((1, 1, 28, 28), dtype=torch.float32, device=device)
-    flops_estimator = FLOPsEstimator(data_sample)
+    flops_estimator = FLOPsEstimator()
     accuracy_estimator = TrainMetricsEstimator(
         SupervisedTrainer(
             device,

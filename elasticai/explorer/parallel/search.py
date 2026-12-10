@@ -7,7 +7,7 @@ from typing import Any
 import optuna
 from optuna.trial import TrialState
 
-from elasticai.explorer.hw_nas.estimators import FLOPsEstimator, TrainMetricsEstimator
+from elasticai.explorer.hw_nas.estimators import TrainMetricsEstimator
 from elasticai.explorer.hw_nas.hw_nas import (
     HWNASParameters,
     collect_top_k_results,
@@ -111,9 +111,6 @@ def _bind_criteria_to_device(
     local_criteria = copy.deepcopy(criteria)
 
     for estimator in local_criteria.get_estimators():
-        if isinstance(estimator, FLOPsEstimator):
-            estimator.data_sample = estimator.data_sample.to(device)
-
         if isinstance(estimator, TrainMetricsEstimator):
             estimator.trainer.device = device
 
