@@ -1,4 +1,5 @@
 import logging
+import math
 from abc import ABC, abstractmethod
 from logging import Logger
 from numbers import Number
@@ -12,7 +13,7 @@ from torch.optim.adam import Adam
 
 from elasticai.explorer.platforms.deployment.hw_manager import HWManager, Metric
 from elasticai.explorer.platforms.generator.generator import Generator
-from elasticai.explorer.training.trainer import Trainer
+from elasticai.explorer.training.trainer import Trainer, TrainingMetric
 
 
 def lstm_flop_jit(inputs: list[Any], outputs: list[Any]) -> Number:
@@ -149,12 +150,12 @@ class TrainMetricsEstimator(Estimator):
     def __init__(
         self,
         trainer: Trainer,
-        metric_name: str = "loss",
+        metric_name: TrainingMetric | str = "loss",
         n_estimation_epochs: int = 3,
         learning_rate: float = 1e-3,
     ) -> None:
 
-        super().__init__(metric_name=metric_name, logger_name="explorer.TrainingEstimator")
+        super().__init__(metric_name=str(metric_name), logger_name="explorer.TrainingEstimator")
         self.trainer = trainer
         self.n_estimation_epochs = n_estimation_epochs
         self.learning_rate = learning_rate
@@ -178,12 +179,16 @@ class TrainMetricsEstimator(Estimator):
             else:
                 estimate_value = metrics_dict.get(self.metric_name)
 
-            if not estimate_value:
+            if estimate_value is None:
                 err = TypeError(f"Trainer Type does not support {self.metric_name} estimation.")
                 self.logger.error(
                     "%s",
                     err,
                 )
+                raise err
+            if math.isnan(estimate_value):
+                err = ValueError(f"{self.metric_name} is undefined: no matching samples.")
+                self.logger.error("%s", err)
                 raise err
 
             self.metric_history.append(estimate_value)

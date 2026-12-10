@@ -17,3 +17,4 @@ from .hw_nas.hw_nas import HWNASParameters as HWNASParameters
 from .hw_nas.hw_nas import SearchOptimization as SearchOptimization
 from .hw_nas.optimization_criteria import OptimizationCriteria as OptimizationCriteria
 from .knowledge_repository import KnowledgeRepository as KnowledgeRepository
+from .training.trainer import TrainingMetric as TrainingMetric

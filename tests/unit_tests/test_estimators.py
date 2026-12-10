@@ -12,7 +12,7 @@ from elasticai.explorer.hw_nas.estimators import (
 from elasticai.explorer.hw_nas.hw_nas import objective_wrapper
 from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
 from elasticai.explorer.training.data import DatasetSpecification
-from elasticai.explorer.training.trainer import SupervisedTrainer
+from elasticai.explorer.training.trainer import SupervisedTrainer, TrainingMetric
 
 IN_FEATURES = 20
 OUT_FEATURES = 4
@@ -127,4 +127,26 @@ class TestTrainMetricsEstimator:
     def test_metric_not_supported_by_trainer_raises(self):
         estimator = self.create_estimator("unknown_metric")
         with pytest.raises(TypeError):
+            estimator.estimate(self.model)
+
+    def test_metric_name_as_enum(self):
+        estimator = self.create_estimator(TrainingMetric.RECALL)
+        assert type(estimator.metric_name) is str
+        assert estimator.metric_name == "recall"
+        assert 0.0 <= estimator.estimate(self.model) <= 1.0
+
+    @pytest.mark.parametrize("metric", list(TrainingMetric))
+    def test_all_trainer_metrics_can_be_estimated(self, metric):
+        estimator = self.create_estimator(metric)
+        assert 0.0 <= estimator.estimate(self.model) <= 1.0
+
+    def test_undefined_metric_raises(self):
+        def never_defined(output, target):
+            return torch.tensor(0), 0
+
+        trainer = SupervisedTrainer(
+            "cpu", self.trainer.dataset_spec, extra_metrics={"never": never_defined}
+        )
+        estimator = TrainMetricsEstimator(trainer, metric_name="never", n_estimation_epochs=1)
+        with pytest.raises(ValueError):
             estimator.estimate(self.model)
