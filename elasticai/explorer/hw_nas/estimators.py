@@ -1,9 +1,10 @@
 import logging
+import math
 from abc import ABC, abstractmethod
 from logging import Logger
 from numbers import Number
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import torch
 from fvcore.nn import FlopCountAnalysis, parameter_count
@@ -12,7 +13,7 @@ from torch.optim.adam import Adam
 
 from elasticai.explorer.platforms.deployment.hw_manager import HWManager, Metric
 from elasticai.explorer.platforms.generator.generator import Generator
-from elasticai.explorer.training.trainer import Trainer
+from elasticai.explorer.training.trainer import Trainer, TrainingMetric
 
 
 def lstm_flop_jit(inputs: list[Any], outputs: list[Any]) -> Number:
@@ -63,6 +64,14 @@ class Estimator(ABC):
         """
         pass
 
+    def set_input_shape(self, input_shape: int | Sequence[int]) -> None:
+        """Receives the model input shape (without batch dimension) from the search space.
+
+        Called by the search before the estimators run. Estimators that need an input
+        sample can override this; the default does nothing.
+        """
+        return None
+
     def get_metric_history(self) -> list[float | int] | None:
         return None
 
@@ -71,13 +80,30 @@ class Estimator(ABC):
 
 
 class FLOPsEstimator(Estimator):
-    def __init__(self, data_sample: torch.Tensor):
+    """Estimates the FLOPs of a model for a single random input sample.
+
+    The sample has the shape ``(1, *input_shape)``, where ``input_shape`` is the ``input``
+    entry of the search space (set by the search via ``set_input_shape``).
+    """
+
+    def __init__(self):
         super().__init__(metric_name="flops_estimate", logger_name="explorer.FlopsEstimator")
-        self.data_sample = data_sample
+        self.input_shape: tuple[int, ...] | None = None
+
+    def set_input_shape(self, input_shape: int | Sequence[int]) -> None:
+        self.input_shape = (input_shape,) if isinstance(input_shape, int) else tuple(input_shape)
 
     def estimate(self, model_sample: torch.nn.Module) -> float | int:
+        if self.input_shape is None:
+            raise ValueError(
+                "FLOPsEstimator needs the input shape of the search space; call set_input_shape()."
+            )
+        first_param = next(model_sample.parameters(), None)
+        device = first_param.device if first_param is not None else None
+        data_sample = torch.randn((1, *self.input_shape), dtype=torch.float32, device=device)
+
         handlers = {"aten::sigmoid": None, "aten::lstm": lstm_flop_jit}
-        flops = FlopCountAnalysis(model_sample, self.data_sample).set_op_handle(**handlers)
+        flops = FlopCountAnalysis(model_sample, data_sample).set_op_handle(**handlers)
 
         return flops.total()
 
@@ -124,12 +150,12 @@ class TrainMetricsEstimator(Estimator):
     def __init__(
         self,
         trainer: Trainer,
-        metric_name: str = "loss",
+        metric_name: TrainingMetric | str = "loss",
         n_estimation_epochs: int = 3,
         learning_rate: float = 1e-3,
     ) -> None:
 
-        super().__init__(metric_name=metric_name, logger_name="explorer.TrainingEstimator")
+        super().__init__(metric_name=str(metric_name), logger_name="explorer.TrainingEstimator")
         self.trainer = trainer
         self.n_estimation_epochs = n_estimation_epochs
         self.learning_rate = learning_rate
@@ -153,12 +179,16 @@ class TrainMetricsEstimator(Estimator):
             else:
                 estimate_value = metrics_dict.get(self.metric_name)
 
-            if not estimate_value:
+            if estimate_value is None:
                 err = TypeError(f"Trainer Type does not support {self.metric_name} estimation.")
                 self.logger.error(
                     "%s",
                     err,
                 )
+                raise err
+            if math.isnan(estimate_value):
+                err = ValueError(f"{self.metric_name} is undefined: no matching samples.")
+                self.logger.error("%s", err)
                 raise err
 
             self.metric_history.append(estimate_value)

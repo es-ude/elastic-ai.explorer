@@ -96,11 +96,8 @@ class TestHWNasSetupAndSearch:
     )
     def test_search(self, sampler: optuna.samplers.BaseSampler, with_hardconstraints: bool, expected: int):
         if with_hardconstraints:
-            data_sample = torch.randn(
-                (1, 1, 28, 28), dtype=torch.float32, device=self.device
-            )
             self.optimization_criteria.register_hard_constraint(
-                estimator=FLOPsEstimator(data_sample), operator=operator.lt, value=0
+                estimator=FLOPsEstimator(), operator=operator.lt, value=0
             )
             self.optimization_criteria.register_hard_constraint(
                 estimator=ParamEstimator(), operator=operator.lt, value=0

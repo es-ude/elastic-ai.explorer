@@ -118,6 +118,8 @@ def objective_wrapper(
     optimization_criteria: OptimizationCriteria,
 ) -> float:
     def objective(trial: optuna.Trial) -> float:
+        for estimator in optimization_criteria.get_estimators():
+            estimator.set_input_shape(search_space_cfg["input"])
         model = sample_and_create_model(trial, search_space_cfg)
         score = _evaluate_constraints(trial, model, optimization_criteria)
         logger.info(f"Trial {trial.number} has a final score of {score:.2f}")

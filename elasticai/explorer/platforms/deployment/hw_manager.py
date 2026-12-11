@@ -75,9 +75,7 @@ class RPiHWManager(HWManager):
             return
 
         install_libtorch(
-            platform=self.compiler.target_platform,
-            install_locally=False,
-            pi_host=self.target
+            platform=self.compiler.target_platform, install_locally=False, pi_host=self.target
         )
 
     def install_code_on_target(self, source: Path, metric: Metric):
