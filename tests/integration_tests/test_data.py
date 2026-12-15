@@ -1,21 +1,18 @@
-import os
 from pathlib import Path
 from typing import Callable, Optional, Union
+
 import pandas as pd
 import pytest
+from iesude.data.archives import PlainFile
 from torch import optim
 
 from elasticai.explorer.training.data import (
     DatasetSpecification,
     MultivariateTimeseriesDataset,
 )
-
 from elasticai.explorer.training.download import DownloadableSciebo
 from elasticai.explorer.training.trainer import SupervisedTrainer
-
 from tests.integration_tests.samples.sample_MLP import SampleMLP
-from iesude.data.archives import PlainFile
-import pytest
 
 
 @pytest.fixture
@@ -74,9 +71,7 @@ class TimeSeriesDatasetExample(MultivariateTimeseriesDataset, DownloadableSciebo
         )
 
     def _setup_data(self):
-        data: pd.DataFrame = self.read_data(Path(self.root)).drop(
-            "labels_test", axis="columns"
-        )
+        data: pd.DataFrame = self.read_data(Path(self.root)).drop("labels_test", axis="columns")
         return data
 
     def _setup_targets(self):
@@ -85,10 +80,6 @@ class TimeSeriesDatasetExample(MultivariateTimeseriesDataset, DownloadableSciebo
 
 
 class TestData:
-    # def setup_class(self):
-    #     self.sample_dir = Path("tests/integration_tests/samples")
-    #     os.makedirs(self.sample_dir, exist_ok=True)
-
     def test_dataset(self, test_dataset_path):
         dataset = TimeSeriesDatasetExample(root=test_dataset_path)
         assert len(dataset) == 27
@@ -106,7 +97,7 @@ class TestData:
             dataset_spec=dataset_spec,
             batch_size=5,
         )
-        mlp_trainer.configure_optimizer(optim.Adam(model.parameters(), lr=1e-3)),
+        mlp_trainer.configure_optimizer(optim.Adam(model.parameters(), lr=1e-3))
         mlp_trainer.train(model, epochs=2)
 
         metrics, loss = mlp_trainer.validate(model)

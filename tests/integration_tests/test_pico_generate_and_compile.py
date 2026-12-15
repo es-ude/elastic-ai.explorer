@@ -1,11 +1,10 @@
-import os
 import tomllib
 from pathlib import Path
 
 import pytest
 from torchvision import transforms
 
-from elasticai.explorer import get_path_to_pico_environment, get_path_to_project
+from elasticai.explorer import get_path_to_project
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms import PlatformID
@@ -30,7 +29,7 @@ from tests.integration_tests.samples import sample_MLP
 @pytest.mark.hardware
 class TestPicoGenerateAndCompile:
     @pytest.fixture(autouse=True)
-    def setup_method(self, tmp_path):
+    def setup_explorer(self, tmp_path, pico_build_context):
         with open(
             get_path_to_project() / Path("tests/system_tests/system_test_settings.toml"),
             "rb",
@@ -40,8 +39,8 @@ class TestPicoGenerateAndCompile:
         self.compiler_params = CompilerParams(
             library_path=Path("./code"),
             image_name="picobase",
-            build_context=get_path_to_pico_environment(),
-            path_to_dockerfile=get_path_to_pico_environment() / "Dockerfile.picobase",
+            build_context=pico_build_context,
+            path_to_dockerfile=pico_build_context / "Dockerfile.picobase",
         )  # <-- Configure this only if necessary.
         knowledge_repository = KnowledgeRepository()
         knowledge_repository.register_hw_platform(
@@ -55,13 +54,14 @@ class TestPicoGenerateAndCompile:
             )
         )
         self.pico_explorer = Explorer(knowledge_repository)
-        self.pico_explorer.experiment_dir = tmp_path / "experiment"
+        self.pico_explorer.experiment_dir = tmp_path
+        self.pico_explorer.model_dir.mkdir()
         self.model_name = "model"
 
         self.pico_explorer.choose_target_hw("pico", self.compiler_params, self.serial_params)
         transf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
         path_to_dataset = get_path_to_project() / "data/mnist"
-        path_to_deployable_dataset = get_path_to_project() / "data/cpp-mnist"
+        path_to_deployable_dataset = pico_build_context / "code/data"
 
         setup_mnist_for_cpp(
             root_dir_mnist=path_to_dataset,
@@ -70,12 +70,7 @@ class TestPicoGenerateAndCompile:
         )
 
         self.dataset_spec = DatasetSpecification(
-            dataset=MNISTWrapper(
-                Path(get_path_to_project() / "data/mnist"),
-                transform=transforms.Compose(
-                    [transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))]
-                ),
-            ),
+            dataset=MNISTWrapper(path_to_dataset, transform=transf),
             deployable_dataset_path=path_to_deployable_dataset,
         )
 
@@ -85,20 +80,14 @@ class TestPicoGenerateAndCompile:
         self.pico_explorer.generate_for_hw_platform(
             model=model, model_name=self.model_name, dataset_spec=self.dataset_spec
         )
-        assert os.path.exists(self.pico_explorer.model_dir / (self.model_name + ".tflite")) == True
-        assert os.path.exists(self.pico_explorer.model_dir / (self.model_name + ".cpp")) == True
+        assert (self.pico_explorer.model_dir / "model.tflite").is_file()
+        assert (self.pico_explorer.model_dir / "model.cpp").is_file()
 
-    def test_pico_docker_compile(self):
-
-        expected_name_of_executable = "measure_accuracy.uf2"
-        self.path_to_executable = get_path_to_pico_environment() / "bin" / expected_name_of_executable
-
+    def test_pico_docker_compile(self, pico_build_context):
         compiler = PicoCompiler(compiler_params=self.compiler_params)
-        if not compiler.is_setup():
-            compiler.setup()
-        compiler.compile_code(Path("code/measure_accuracy"))
-        if not Path(self.path_to_executable).resolve().is_file():
-            raise AssertionError("File does not exist: %s" % str(self.path_to_executable))
+        executable = compiler.compile_code(Path("code/measure_accuracy"))
+        assert executable == pico_build_context / "bin" / "measure_accuracy.uf2"
+        assert executable.is_file()
 
     def test_tflite_to_resolver(self):
         model = sample_MLP.SampleMLP(28 * 28)
@@ -110,27 +99,4 @@ class TestPicoGenerateAndCompile:
             sample_model_path, self.pico_explorer.experiment_dir / "resolver_ops.h"
         )
 
-        assert os.path.exists(self.pico_explorer.experiment_dir / "resolver_ops.h") == True
-
-    # def teardown_method(self):
-    #
-    #     try:
-    #         os.remove(
-    #             self.pico_explorer.model_dir / (self.model_name + ".tflite"),
-    #         )
-    #     except:
-    #         pass
-    #
-    #     try:
-    #         os.remove(self.pico_explorer.model_dir / (self.model_name + ".cpp"))
-    #     except:
-    #         pass
-    #
-    #     try:
-    #         os.remove(self.path_to_executable)
-    #     except:
-    #         pass
-    #     try:
-    #         os.remove(self.pico_explorer.experiment_dir / "resolver_ops.h")
-    #     except:
-    #         pass
+        assert (self.pico_explorer.experiment_dir / "resolver_ops.h").is_file()

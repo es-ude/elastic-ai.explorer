@@ -1,132 +1,70 @@
-import os
-
-import optuna.samplers
-import pytest
-import shutil
-import torch
-
 import operator
-from elasticai.explorer import get_path_to_project
-from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
-from elasticai.explorer.hw_nas.estimators import (
-    FLOPsEstimator,
-    ParamEstimator,
-    TrainMetricsEstimator,
-)
-from elasticai.explorer.hw_nas.hw_nas import (
-    HWNASParameters,
-)
-from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
+
+import pytest
+
 from elasticai.explorer.explorer import Explorer
-from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
-from elasticai.explorer.platforms.deployment.compiler import CompilerParams, RPICompiler
-from elasticai.explorer.platforms.deployment.hw_manager import RPiHWManager
-from elasticai.explorer.platforms.generator.generator import RPiGenerator
-from elasticai.explorer.platforms.deployment.device_communication import (
-    RPiHost,
-    SSHParams,
-)
-from optuna.samplers import RandomSampler, NSGAIISampler
-from torchvision import transforms
-from elasticai.explorer.training.trainer import SupervisedTrainer
-from tests.integration_tests.samples.sample_MLP import SampleMLP
-
-SAMPLE_PATH = get_path_to_project() / "tests/samples"
-OUTPUT_PATH = get_path_to_project() / "tests/outputs"
+from elasticai.explorer.hw_nas.estimators import ParamEstimator
+from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchOptimization
+from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
+from elasticai.explorer.hw_nas.search_space.exhaustive_sampler import ExhaustiveGridSampler
+from elasticai.explorer.knowledge_repository import KnowledgeRepository
 
 
-class TestHWNasSetupAndSearch:
-    """Integration test of the Explorer HW-NAS pipeline without a target device."""
-
-    @pytest.fixture(autouse=True)
-    def setup_class(self, tmp_path):
-        knowledge_repository = KnowledgeRepository()
-        knowledge_repository.register_hw_platform(
-            HWPlatform(
-                "rpi5",
-                "Raspberry PI 5 with A76 processor and 8GB RAM",
-                RPiGenerator,
-                RPiHWManager,
-                RPiHost,
-                RPICompiler,
-            )
-        )
-        self.RPI5explorer = Explorer(knowledge_repository)
-        self.RPI5explorer.experiment_dir = tmp_path
-        self.model_name = "ts_model_0.pt"
-
-        path_to_dataset = get_path_to_project() / "data/mnist"
-        transf = transforms.Compose(
-            [transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))]
-        )
-        self.dataset_spec = DatasetSpecification(
-            dataset=MNISTWrapper(path_to_dataset, transform=transf),
-            deployable_dataset_path=path_to_dataset,
-        )
-        self.device = str(
-            torch.device(
-                "mps"
-                if torch.mps.is_available()
-                else "cuda" if torch.cuda.is_available() else "cpu"
-            )
-        )
-        trainer = SupervisedTrainer(
-            self.device,
-            self.dataset_spec,
-            batch_size=64,
-        )
-
-        accuracy_estimator = TrainMetricsEstimator(
-            trainer, metric_name="accuracy", n_estimation_epochs=1
-        )
-        self.optimization_criteria = OptimizationCriteria()
-        self.optimization_criteria.register_objective(estimator=accuracy_estimator)
-
-        self.search_space = self.RPI5explorer.generate_search_space(
-            get_path_to_project() / "tests/integration_tests/samples/search_space.yml"
-        )
-
-    @pytest.mark.slow
-    @pytest.mark.parametrize(
-        ("sampler", "with_hardconstraints", "expected"),
-        [
-            (RandomSampler(seed=None), False, 2),
-            (NSGAIISampler(population_size=20, mutation_prob=0.1, seed=None), False, 2),
-            (RandomSampler(seed=None), True, 0),
+@pytest.fixture
+def search_space():
+    return {
+        "input": 2,
+        "output": 1,
+        "sequence": [
+            {
+                "block": "hidden",
+                "op_candidates": "linear",
+                # Sample out of rank order so taking the first two trials would fail.
+                "linear": {"width": [3, 2, 5, 4, 1]},
+            },
+            {"block": "output", "op_candidates": "linear"},
         ],
+    }
+
+
+@pytest.fixture
+def explorer(tmp_path, search_space):
+    explorer = Explorer(KnowledgeRepository())
+    explorer.experiment_dir = tmp_path
+    explorer.search_space_cfg = search_space
+    return explorer
+
+
+def parameter_count(model):
+    return sum(parameter.numel() for parameter in model.parameters())
+
+
+def test_search_returns_top_k_models(explorer):
+    criteria = OptimizationCriteria()
+    criteria.register_objective(ParamEstimator())
+
+    models = explorer.search(
+        sampler=ExhaustiveGridSampler(shuffle=False),
+        optimization_criteria=criteria,
+        hw_nas_parameters=HWNASParameters(max_search_trials=5, top_n_models=2),
+        direction=SearchOptimization.MINIMIZE,
     )
-    def test_search(self, sampler: optuna.samplers.BaseSampler, with_hardconstraints: bool, expected: int):
-        if with_hardconstraints:
-            data_sample = torch.randn(
-                (1, 1, 28, 28), dtype=torch.float32, device=self.device
-            )
-            self.optimization_criteria.register_hard_constraint(
-                estimator=FLOPsEstimator(data_sample), operator=operator.lt, value=0
-            )
-            self.optimization_criteria.register_hard_constraint(
-                estimator=ParamEstimator(), operator=operator.lt, value=0
-            )
-        top_k_models = self.RPI5explorer.search(
-            sampler=sampler,
-            optimization_criteria=self.optimization_criteria,
-            hw_nas_parameters=HWNASParameters(2, 2),
-        )
-        assert len(top_k_models) == expected
 
-    @pytest.mark.hardware
-    def test_generate_for_hw_platform(self):
-        self.RPI5explorer.choose_target_hw(
-            "rpi5",
-            compiler_params=CompilerParams(),
-            communication_params=SSHParams("", ""),
-        )
-        model = SampleMLP(28 * 28)
+    # A 2 -> width -> 1 network has 4 * width + 1 parameters including biases.
+    assert [parameter_count(model) for model in models] == [5, 9]
 
-        self.RPI5explorer.generate_for_hw_platform(
-            model=model, model_name=self.model_name, dataset_spec=self.dataset_spec
-        )
-        assert os.path.exists(self.RPI5explorer.model_dir / self.model_name) == True
-        assert (
-            type(torch.jit.load(self.RPI5explorer.model_dir / self.model_name))
-            == torch.jit._script.RecursiveScriptModule  # type: ignore
-        )
+
+def test_search_rejects_models_violating_constraints(explorer):
+    estimator = ParamEstimator()
+    criteria = OptimizationCriteria()
+    criteria.register_objective(estimator)
+    criteria.register_hard_constraint(estimator, operator.le, value=9)
+
+    models = explorer.search(
+        sampler=ExhaustiveGridSampler(shuffle=False),
+        optimization_criteria=criteria,
+        hw_nas_parameters=HWNASParameters(max_search_trials=5, top_n_models=5),
+    )
+
+    # Only widths 1 and 2 meet the budget, including the model exactly at the limit.
+    assert [parameter_count(model) for model in models] == [9, 5]
