@@ -3,7 +3,7 @@ from pathlib import Path
 import torch
 
 
-from elasticai.explorer import get_path_to_project
+from elasticai.explorer import get_path_to_project, get_path_to_crosscompile_environments
 from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
 from elasticai.explorer.explorer import Explorer
 
@@ -71,7 +71,11 @@ if __name__ == "__main__":
     ssh_params = SSHParams(
         hostname="<hostname>", username="<username>"
     )  # <-- connection details for your RPi
-    compiler_params = CompilerParams()  # <-- configure this only if necessary
+    compiler_params = CompilerParams(
+        image_name="cross",
+        build_context_root=get_path_to_crosscompile_environments(),
+        library_path=Path("./code/libtorch"),
+    )
     knowledge_repo = setup_knowledge_repository()
     explorer = Explorer(knowledge_repo)
 

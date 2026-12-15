@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 from torchvision import transforms
 
-from elasticai.explorer import get_path_to_project, get_path_to_pico_environment
+from elasticai.explorer import get_path_to_project, get_path_to_crosscompile_environments
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
+from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.compiler import (
     CompilerParams,
     PicoCompiler,
@@ -27,19 +28,18 @@ from elasticai.explorer.utils.data_utils import setup_mnist_for_cpp
 
 class TestPicoDeploymentAndMeasurement:
     def setup_class(self):
-        with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
+        with open(get_path_to_project() / "tests/system_tests/system_test_settings.toml", "rb") as f:
             config = tomllib.load(f)
         serial_params = SerialParams(config["PICO_DEVICE_PATH"])
         compiler_params = CompilerParams(
-            library_path=Path("./code"),
             image_name="picobase",
-            build_context=get_path_to_pico_environment(),
-            path_to_dockerfile=get_path_to_pico_environment() / "Dockerfile.picobase",
-        )  # <-- Configure this only if necessary.
+            build_context_root=get_path_to_crosscompile_environments(),
+            library_path=Path("./code"),
+        )
         knowledge_repository = KnowledgeRepository()
         knowledge_repository.register_hw_platform(
             HWPlatform(
-                "pico",
+                PlatformID.PICO,
                 "Pico with RP2040 MCU and 2MB control memory",
                 PicoGenerator,
                 PicoHWManager,
@@ -60,7 +60,7 @@ class TestPicoDeploymentAndMeasurement:
                 "code/measure_accuracy"
             ),  # test relative path
             Metric.LATENCY: (
-                get_path_to_pico_environment() / "code/measure_latency"
+                get_path_to_crosscompile_environments(PlatformID.PICO) / "code/measure_latency"
             ),  # test absolute path
         }
         transf = transforms.Compose(

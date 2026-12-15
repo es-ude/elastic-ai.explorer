@@ -50,13 +50,13 @@ Follow the steps in the Docker documentation: [How do I use Docker SDKs with Doc
 ## Set up your Raspberry Pi 4/5 for Deployment
 To use the Explorer to deploy models on your Raspberry Pi, we recommend using Bookworm 64-Bit as an OS. You also need to enable ssh connections on your RPi and make one initial connection between your host PC and the RPi. Make sure to add you public SSH key to the Raspberry Pi under `~/.ssh/authorized_keys`.
 
-libtorch is required both on the Pi (`/code/libtorch`) and in the Raspberry Pi crosscompile environment directory on your host (`crosscompile-environments/rbpi/code/libtorch`). The correct version will be downloaded automatically if you set the `id` on your `HWPlatform` to `PlatformID.RPI4` or `PlatformID.RPI5`.
+LibTorch is required both on the Raspberry Pi 4/5 (`/code/libtorch`) and in the crosscompile environment directory on your host (By default: `crosscompile-environments/{rpi4 or rpi5}/code/libtorch`). The correct version will be downloaded automatically if you set the `id` on your `HWPlatform` to `PlatformID.RPI4` or `PlatformID.RPI5`.
 
 Precompiled libtorch builds for Bookworm on RPi4/RPi5 are hosted on the elasticAI.explorer's [GitHub Release Assets Page](https://github.com/es-ude/elastic-ai.explorer/releases).
 
 You can also trigger the automatic install ahead of time via the CLI:
 ```
-python -m elasticai.explorer.platforms.deployment.libtorch_installer {rpi4|rpi5} [--docker] [--pi-host HOST] [--pi-user USER]
+python -m elasticai.explorer.platforms.deployment.deployment_asset_installer {rpi4|rpi5|pico} PATH [--pi-host HOST --pi-user USER]
 ```
 
 After this you can use the System Tests by creating your own system_test_settings.toml as shown in example_system_test_settings.toml in the system test folder. Similarly, you can use the example (pi_example.py) by adding your RPi's credentials to the SSHParams. 

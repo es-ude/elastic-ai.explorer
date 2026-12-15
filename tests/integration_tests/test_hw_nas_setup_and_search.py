@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import optuna.samplers
 import pytest
@@ -6,7 +7,7 @@ import shutil
 import torch
 
 import operator
-from elasticai.explorer import get_path_to_project
+from elasticai.explorer import get_path_to_project, get_path_to_crosscompile_environments
 from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
 from elasticai.explorer.hw_nas.estimators import (
     FLOPsEstimator,
@@ -16,6 +17,7 @@ from elasticai.explorer.hw_nas.estimators import (
 from elasticai.explorer.hw_nas.hw_nas import (
     HWNASParameters,
 )
+from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
@@ -42,7 +44,7 @@ class TestHWNasSetupAndSearch:
         knowledge_repository = KnowledgeRepository()
         knowledge_repository.register_hw_platform(
             HWPlatform(
-                "rpi5",
+                PlatformID.RPI5,
                 "Raspberry PI 5 with A76 processor and 8GB RAM",
                 RPiGenerator,
                 RPiHWManager,
@@ -116,7 +118,11 @@ class TestHWNasSetupAndSearch:
     def test_generate_for_hw_platform(self):
         self.RPI5explorer.choose_target_hw(
             "rpi5",
-            compiler_params=CompilerParams(),
+            compiler_params=CompilerParams(
+                image_name="cross",
+                build_context_root=get_path_to_crosscompile_environments(),
+                library_path=Path("./code/libtorch"),
+            ),
             communication_params=SSHParams("", ""),
         )
         model = SampleMLP(28 * 28)

@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 from torchvision import transforms
 
-from elasticai.explorer import get_path_to_project, get_path_to_pico_environment
+from elasticai.explorer import get_path_to_project, get_path_to_crosscompile_environments
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
+from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.compiler import (
     CompilerParams,
     PicoCompiler,
@@ -29,19 +30,18 @@ from tests.integration_tests.samples import sample_MLP
 @pytest.mark.hardware
 class TestPicoGenerateAndCompile:
     def setup_method(self):
-        with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
+        with open(get_path_to_project() / "tests/system_tests/system_test_settings.toml", "rb") as f:
             config = tomllib.load(f)
         self.serial_params = SerialParams(device_path=config["PICO_DEVICE_PATH"])
         self.compiler_params = CompilerParams(
-            library_path=Path("./code"),
             image_name="picobase",
-            build_context=get_path_to_pico_environment(),
-            path_to_dockerfile=get_path_to_pico_environment() / "Dockerfile.picobase",
-        )  # <-- Configure this only if necessary.
+            build_context_root=get_path_to_crosscompile_environments(),
+            library_path=Path("./code"),
+        )
         knowledge_repository = KnowledgeRepository()
         knowledge_repository.register_hw_platform(
             HWPlatform(
-                "pico",
+                PlatformID.PICO,
                 "Pico mit RP2040",
                 PicoGenerator,
                 PicoHWManager,
@@ -99,7 +99,7 @@ class TestPicoGenerateAndCompile:
 
         expected_name_of_executable = "measure_accuracy.uf2"
         self.path_to_executable = (
-            get_path_to_pico_environment() / "bin" / expected_name_of_executable
+            get_path_to_crosscompile_environments(PlatformID.PICO) / "bin" / expected_name_of_executable
         )
 
         compiler = PicoCompiler(compiler_params=self.compiler_params)

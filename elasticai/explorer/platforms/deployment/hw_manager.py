@@ -7,19 +7,17 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from pathlib import Path
 
-from elasticai.explorer import get_path_to_pico_environment, get_path_to_rbpi_environment
-from elasticai.explorer.platforms.deployment.compiler import Compiler, RPICompiler
+from elasticai.explorer.platforms.deployment.compiler import Compiler
+from elasticai.explorer.platforms.deployment.deployment_asset_installer import (
+    install_crosscompile_environments,
+)
 from elasticai.explorer.platforms.deployment.device_communication import (
     Host,
     PicoHost,
     RPiHost,
 )
-from elasticai.explorer.platforms.deployment.libtorch_installer import install_libtorch
 from elasticai.explorer.platforms.generator import tflite_to_resolver
 from elasticai.explorer.training.data import DatasetSpecification, RootedDataset
-
-RBPI_CROSSCOMPILE_DIR = get_path_to_rbpi_environment()
-PICO_CROSSCOMPILE_DIR = get_path_to_pico_environment()
 
 
 class Metric(Enum):
@@ -55,35 +53,18 @@ class HWManager(ABC):
 
 class RPiHWManager(HWManager):
     def __init__(self, target: RPiHost, compiler: Compiler):
-
         self.logger = logging.getLogger("explorer.platforms.deployment.manager.RPIHWManager")
         self.logger.info("Initializing PI Hardware Manager...")
         super().__init__(target, compiler)
 
-    def _pi_has_libtorch(self) -> bool:
-        try:
-            result = self.target.run_command("ls -A /code/libtorch 2>/dev/null")
-            return bool(result.strip())
-        except Exception:
-            return False
-
-    def _ensure_libtorch_on_pi(self) -> None:
-        if self._pi_has_libtorch():
-            return
-        if not isinstance(self.compiler, RPICompiler) or self.compiler.target_platform is None:
-            self.logger.warning("libtorch not found on Pi and no target platform set in CompilerParams")
-            return
-
-        install_libtorch(
-            platform=self.compiler.target_platform,
-            install_locally=False,
-            pi_host=self.target
-        )
-
     def install_code_on_target(self, source: Path, metric: Metric):
-        self._ensure_libtorch_on_pi()
-        if source.is_relative_to(RBPI_CROSSCOMPILE_DIR):
-            relative_path = Path("/" + str(source.relative_to(RBPI_CROSSCOMPILE_DIR)))
+        install_crosscompile_environments(
+            platform=self.compiler.target_platform,
+            pi_host=self.target,
+            local_install_location=self.compiler.context_path.parent,
+        )
+        if source.is_relative_to(self.compiler.context_path):
+            relative_path = Path("/" + str(source.relative_to(self.compiler.context_path)))
         else:
             relative_path = Path("/" + str(source))
         path_to_executable = self.compiler.compile_code(relative_path)
@@ -167,14 +148,14 @@ class PicoHWManager(HWManager):
         super().__init__(target, compiler)
 
     def install_code_on_target(self, source: Path, metric: Metric):
-        if source.is_relative_to(PICO_CROSSCOMPILE_DIR):
-            relative_path = Path("/" + str(source.relative_to(PICO_CROSSCOMPILE_DIR)))
+        if source.is_relative_to(self.compiler.context_path):
+            relative_path = Path("/" + str(source.relative_to(self.compiler.context_path)))
         else:
             relative_path = Path("/" + str(source))
         self._register_metric_to_source(metric, relative_path)
 
     def install_dataset_on_target(self, dataset_spec: DatasetSpecification):
-        target_dir = PICO_CROSSCOMPILE_DIR / "code/data"
+        target_dir = self.compiler.context_path / "code/data"
         if not dataset_spec.deployable_dataset_path:
             raise ValueError(
                 "For deployment on Pico the DatasetSpecification must have deployable_dataset_path set."
@@ -190,7 +171,7 @@ class PicoHWManager(HWManager):
         if not source:
             self.logger.error(f"No source code registered for Metric: {metric}")
             exit(-1)
-        path_to_resolver = Path(str(PICO_CROSSCOMPILE_DIR) + f"{source}/resolver_ops.h")
+        path_to_resolver = self.compiler.context_path / str(source).lstrip("/") / "resolver_ops.h"
         tflite_to_resolver.generate_resolver_h(
             path_to_model,
             path_to_resolver,
@@ -209,7 +190,7 @@ class PicoHWManager(HWManager):
     def deploy_model(self, path_to_model: Path):
         shutil.copyfile(
             path_to_model.parent / (path_to_model.stem + ".cpp"),
-            PICO_CROSSCOMPILE_DIR / "code/data/model.cpp",
+            self.compiler.context_path / "code/data/model.cpp",
         )
 
     def _parse_measurement(self, result: str) -> dict:
