@@ -11,6 +11,7 @@ from elasticai.explorer.hw_nas.estimators import (
 from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
 from math import log10
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
+from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.compiler import PicoCompiler, RPICompiler
 from elasticai.explorer.platforms.deployment.device_communication import (
     PicoHost,
@@ -33,7 +34,7 @@ def setup_knowledge_repository() -> KnowledgeRepository:
     knowledge_repository = KnowledgeRepository()
     knowledge_repository.register_hw_platform(
         HWPlatform(
-            "pico",
+            PlatformID.PICO,
             "Pico with RP2040 MCU and 2MB control memory",
             PicoGenerator,
             PicoHWManager,
@@ -43,7 +44,7 @@ def setup_knowledge_repository() -> KnowledgeRepository:
     )
     knowledge_repository.register_hw_platform(
         HWPlatform(
-            "rpi5",
+            PlatformID.RPI5,
             "Raspberry PI 5 with A76 processor and 8GB RAM",
             RPiGenerator,
             RPiHWManager,
@@ -54,7 +55,7 @@ def setup_knowledge_repository() -> KnowledgeRepository:
 
     knowledge_repository.register_hw_platform(
         HWPlatform(
-            "rpi4",
+            PlatformID.RPI4,
             "Raspberry PI 4 with A72 processor and 4GB RAM",
             RPiGenerator,
             RPiHWManager,
