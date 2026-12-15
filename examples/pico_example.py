@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 from torchvision.transforms import transforms
 
-from elasticai.explorer import get_path_to_project, get_path_to_pico_environment
+from elasticai.explorer import get_path_to_project, get_path_to_crosscompile_environments
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams
@@ -85,11 +85,10 @@ if __name__ == "__main__":
         device_path=Path("/media/<username>/RPI-RP2")
     )  # <-- Set the device path and rest only if necessary.
     compiler_params = CompilerParams(
-        library_path=Path("./code"),
         image_name="picobase",
-        build_context=get_path_to_pico_environment(),
-        path_to_dockerfile=get_path_to_pico_environment() / "Dockerfile.picobase",
-    )  # <-- Configure this only if necessary.
+        build_context_root=get_path_to_crosscompile_environments(),
+        library_path=Path("./code"),
+    )
 
     knowledge_repo = setup_knowledge_repository()
     explorer = Explorer(knowledge_repo)
