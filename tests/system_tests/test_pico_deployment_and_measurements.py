@@ -94,12 +94,7 @@ class TestPicoDeploymentAndMeasurement:
 
     @pytest.mark.hardware
     def test_pico_latency_measurement(self, pico_explorer):
-        assert (
-            type(
-                pico_explorer.run_measurement(
-                    Metric.LATENCY,
-                    model_name=MODEL_NAME,
-                )["Latency"]["value"]
-            )
-            == int
-        )
+        latency = pico_explorer.run_measurement(Metric.LATENCY, model_name=MODEL_NAME)["Latency"]
+        assert latency["unit"] == "microseconds"
+        assert isinstance(latency["value"], int)
+        assert latency["value"] > 0

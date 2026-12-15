@@ -1,22 +1,12 @@
-add_executable(measure_latency)
+# The base image has no model-specific operator resolver yet.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resolver_ops.h")
+    return()
+endif()
 
-file(GLOB_RECURSE SRC 
-    ${CMAKE_CURRENT_LIST_DIR}/*.c
-    ${CMAKE_CURRENT_LIST_DIR}/*.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/*.h
-    ${CMAKE_CURRENT_LIST_DIR}/*.hpp
-)
-target_sources(measure_latency PRIVATE ${SRC})
-target_include_directories(measure_latency PRIVATE ${CMAKE_CURRENT_LIST_DIR})
-target_link_libraries(measure_latency
-    hardware_setup
-    sensor_lib
-    led_lib
-    data
-    ml_utils
-    pico_stdlib
-    pico-tflmicro
-)
+set(LATENCY_TENSOR_ARENA_BYTES 61440 CACHE STRING "Pico latency tensor arena size in bytes")
+add_executable(measure_latency main.cpp)
+target_compile_definitions(measure_latency PRIVATE LATENCY_TENSOR_ARENA_BYTES=${LATENCY_TENSOR_ARENA_BYTES})
+target_link_libraries(measure_latency data ml_utils pico_stdlib pico-tflmicro)
 
 pico_enable_stdio_usb(measure_latency 1)
 pico_enable_stdio_uart(measure_latency 0)

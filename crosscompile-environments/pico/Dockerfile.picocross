@@ -8,12 +8,13 @@ ARG CROSS_COMPILER_PATH
 
 COPY $PATH_TO_SOURCE/ /code/${SOURCE_NAME}/
 COPY $CROSS_COMPILER_PATH/data /code/data
+COPY $CROSS_COMPILER_PATH/ml_utils /code/ml_utils
 
 RUN mkdir -p /code/build && mkdir -p $BIN_DIR
 WORKDIR /code/build
 
 RUN cmake -DPICO_SDK_PATH=$PICO_SDK_PATH ..
-RUN make -j$(nproc)
+RUN make -j$(nproc) "$SOURCE_NAME"
 RUN cp ./${SOURCE_NAME}/${SOURCE_NAME}.uf2 $BIN_DIR/
 
 FROM scratch

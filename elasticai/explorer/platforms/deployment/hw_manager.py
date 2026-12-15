@@ -191,10 +191,10 @@ class PicoHWManager(HWManager):
             self.logger.error(f"No source code registered for Metric: {metric}")
             exit(-1)
         path_to_resolver = Path(str(PICO_CROSSCOMPILE_DIR) + f"{source}/resolver_ops.h")
-        tflite_to_resolver.generate_resolver_h(
-            path_to_model,
-            path_to_resolver,
-        )
+        if metric == Metric.LATENCY:
+            tflite_to_resolver.generate_latency_resolver_h(path_to_model, path_to_resolver)
+        else:
+            tflite_to_resolver.generate_resolver_h(path_to_model, path_to_resolver)
 
         path_to_executable = self.compiler.compile_code(source)
         self.measurements = self.target.put_file(path_to_executable, None)

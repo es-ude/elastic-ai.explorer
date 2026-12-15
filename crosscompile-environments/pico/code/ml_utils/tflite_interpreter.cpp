@@ -1,103 +1,142 @@
-#include <cstdio>
-#include <cstdint>
-
-#include "tensorflow/lite/micro/micro_interpreter.h"
-#include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
-#include "tensorflow/lite/micro/system_setup.h"
-
 #include "tflite_interpreter.h"
 
-TfLiteInterpreter::TfLiteInterpreter(
-    const uint8_t *const modelBuffer,
-    tflite::MicroOpResolver &resolver,
-    const uint32_t tensorArenaSize) : modelBuffer(modelBuffer),
-                                      resolver(&resolver),
-                                      tensorArenaSize(tensorArenaSize),
-                                      tensorArena(new uint8_t[tensorArenaSize]),
-                                      initialized(false) {}
+#include <algorithm>
+#include <cstring>
+#include <new>
 
-int TfLiteInterpreter::initialize()
+#include "tensorflow/lite/micro/system_setup.h"
+#include "output_functions.h"
+
+namespace
 {
-    tflite::InitializeTarget();
+bool matchesFloatBuffer(const TfLiteTensor* tensor, size_t count)
+{
+    return tensor && tensor->type == kTfLiteFloat32 && tensor->data.f &&
+           tensor->bytes == count * sizeof(float);
+}
 
-    this->model = tflite::GetModel(this->modelBuffer);
+bool fillSyntheticTensor(TfLiteTensor& input)
+{
+    switch (input.type)
+    {
+    case kTfLiteFloat32:
+        std::fill_n(input.data.f, input.bytes / sizeof(float), 0.5f);
+        return true;
+    case kTfLiteInt8:
+    case kTfLiteUInt8:
+        // The zero point represents real zero for quantized tensors.
+        std::memset(input.data.raw, input.params.zero_point, input.bytes);
+        return true;
+    case kTfLiteInt16:
+        std::fill_n(input.data.i16, input.bytes / sizeof(int16_t), input.params.zero_point);
+        return true;
+    case kTfLiteInt32:
+    case kTfLiteInt64:
+    case kTfLiteBool:
+        std::memset(input.data.raw, 0, input.bytes);
+        return true;
+    default:
+        return false;
+    }
+}
+} // namespace
+
+TfLiteInterpreter::TfLiteInterpreter(const uint8_t* modelBuffer, tflite::MicroOpResolver& resolver,
+                                     size_t tensorArenaSize, uint8_t* tensorArena)
+    : modelBuffer(modelBuffer), resolver(resolver), tensorArenaSize(tensorArenaSize),
+      tensorArena(tensorArena) {}
+
+TfLiteInterpreter::InitStatus TfLiteInterpreter::initialize()
+{
+    if (interpreter)
+    {
+        return Ready;
+    }
+
+    tflite::InitializeTarget();
+    const auto* model = tflite::GetModel(modelBuffer);
     if (model->version() != TFLITE_SCHEMA_VERSION)
     {
-        printf(
-            "Model provided is schema version %d not equal "
-            "to supported version %d.\n",
-            model->version(), TFLITE_SCHEMA_VERSION);
+        return UnsupportedSchema;
+    }
+
+    if (!ensureTensorArena() || !createInterpreter(model))
+    {
+        return AllocationFailed;
+    }
+    return Ready;
+}
+
+bool TfLiteInterpreter::ensureTensorArena()
+{
+    if (tensorArena)
+    {
+        return true;
+    }
+
+    ownedArena.reset(new (std::nothrow) uint8_t[tensorArenaSize]);
+    tensorArena = ownedArena.get();
+    return tensorArena != nullptr;
+}
+
+bool TfLiteInterpreter::createInterpreter(const tflite::Model* model)
+{
+    interpreter.emplace(model, resolver, tensorArena, tensorArenaSize);
+    if (interpreter->AllocateTensors() != kTfLiteOk)
+    {
+        interpreter.reset();
+        return false;
+    }
+    return true;
+}
+
+TfLiteTensor* TfLiteInterpreter::getInput(size_t index)
+{
+    return interpreter && index < interpreter->inputs_size() ? interpreter->input(index) : nullptr;
+}
+
+TfLiteTensor* TfLiteInterpreter::getOutput(size_t index)
+{
+    return interpreter && index < interpreter->outputs_size() ? interpreter->output(index) : nullptr;
+}
+
+int TfLiteInterpreter::prepareSyntheticInputs()
+{
+    if (!interpreter)
+    {
         return -1;
     }
-
-    interpreter = new tflite::MicroInterpreter(
-        this->model, *this->resolver, this->tensorArena, this->tensorArenaSize);
-
-    TfLiteStatus allocateStatus = interpreter->AllocateTensors();
-    if (allocateStatus != kTfLiteOk)
+    for (size_t i = 0; i < interpreter->inputs_size(); ++i)
     {
-        printf("AllocateTensors() failed\n");
-        return -2;
+        auto* input = getInput(i);
+        if (!input || !fillSyntheticTensor(*input))
+        {
+            return -1;
+        }
     }
-
-    this->input = this->interpreter->input(0);
-    this->output = this->interpreter->output(0);
-
-    if ((this->input->type != kTfLiteFloat32) ||
-        (this->output->type != kTfLiteFloat32))
-    {
-        printf("Expect model with Float32 input/output tensor\n");
-    }
-
-    this->inputFeatureCount = this->input->bytes;
-    this->outputFeatureCount = this->output->bytes;
-
-    this->initialized = true;
-
     return 0;
 }
 
-int TfLiteInterpreter::runInference(float *const inputBuffer, float *const outputBuffer)
+int TfLiteInterpreter::invoke()
 {
-    // printf("Try inference. \n");
+    return interpreter && interpreter->Invoke() == kTfLiteOk ? 0 : -1;
+}
 
-    if (!initialized)
+int TfLiteInterpreter::classify(const float* sample, size_t inputCount, float* scores, size_t classCount)
+{
+    auto* input = getInput(0);
+    const auto* output = getOutput(0);
+    if (!matchesFloatBuffer(input, inputCount) || !matchesFloatBuffer(output, classCount))
     {
-        // printf("Interpreter must be initialized\n");
         return -1;
     }
 
-
-    for (uint32_t inputIdx = 0; inputIdx < 784; inputIdx++)
+    std::copy_n(sample, inputCount, input->data.f);
+    if (invoke() != 0)
     {
-        const float x = inputBuffer[inputIdx];
-        this->input->data.f[inputIdx] = x;
-    }
-
-    TfLiteStatus invokeStatus = this->interpreter->Invoke();
-    if (invokeStatus != kTfLiteOk)
-    {
-        // printf("Invoke failed\n");
         return -2;
     }
 
-    for (uint32_t outputIdx = 0; outputIdx < 10; outputIdx++)
-    {
-        float output_y = this->output->data.f[outputIdx];
-        outputBuffer[outputIdx] = output_y;
-
-        // printf("Output %d is %.04f \n", outputIdx ,output_y);
-    }
-
-    int max_idx = 0;
-    float max_val = output->data.f[0];
-    for (int i = 0; i < 10; ++i)
-    {
-        if (output->data.f[i] > max_val)
-        {
-            max_val = output->data.f[i];
-            max_idx = i;
-        }
-    }
-    return max_idx;
+    std::copy_n(output->data.f, classCount, scores);
+    return argmax(scores, classCount);
 }

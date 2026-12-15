@@ -80,3 +80,24 @@ def generate_resolver_h(tflite_file, output_file):
         f.write("\n")
 
     print(f"Generated {output_file} with {len(resolver_calls)} entries.")
+
+
+def generate_latency_resolver_h(tflite_file: Path, output_file: Path) -> None:
+    """Size the Pico latency resolver for the distinct registrations in this model."""
+    registrations = []
+    for op in get_tflite_ops(tflite_file):
+        if op not in OP_TO_RESOLVER:
+            raise ValueError(f"No Pico latency resolver mapping for operator {op}")
+        method = OP_TO_RESOLVER[op]
+        if method not in registrations:
+            registrations.append(method)
+
+    # MicroMutableOpResolver requires a positive capacity even for an identity model.
+    capacity = max(1, len(registrations))
+    with output_file.open("w") as header:
+        header.write("#pragma once\n")
+        header.write(f"using LatencyResolver = tflite::MicroMutableOpResolver<{capacity}>;\n\n")
+        header.write("inline bool registerOperators(LatencyResolver& resolver)\n{\n")
+        for method in registrations:
+            header.write(f"    if (resolver.{method}() != kTfLiteOk) return false;\n")
+        header.write("    return true;\n}\n")

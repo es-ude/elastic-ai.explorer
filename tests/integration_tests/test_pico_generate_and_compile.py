@@ -15,7 +15,7 @@ from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeReposit
 from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams, PicoCompiler
 from elasticai.explorer.platforms.deployment.device_communication import PicoHost, SerialParams
-from elasticai.explorer.platforms.deployment.hw_manager import PicoHWManager
+from elasticai.explorer.platforms.deployment.hw_manager import Metric, PicoHWManager
 from elasticai.explorer.platforms.generator import tflite_to_resolver
 from elasticai.explorer.platforms.generator.litert_generator import LitertGenerator
 from elasticai.explorer.training.data import BaseDataset, DatasetSpecification
@@ -114,3 +114,30 @@ def test_pico_docker_compile(pico_build_context):
     executable = compiler.compile_code(Path("code/measure_accuracy"))
     assert executable == pico_build_context / "bin" / "measure_accuracy.uf2"
     assert executable.is_file()
+
+
+@pytest.mark.hardware
+def test_pico_latency_compiles_without_dataset(pico_build_context, tmp_path):
+    class RegressionModel(nn.Module):
+        def forward(self, features, offset):
+            return features.mean(dim=1, keepdim=True) + offset
+
+    model_path = tmp_path / "regression.tflite"
+    LitertGenerator().generate(RegressionModel(), model_path, (torch.ones(1, 12), torch.ones(1, 1)))
+    compiler = PicoCompiler(
+        CompilerParams(
+            library_path=Path("code"),
+            image_name="picobase",
+            build_context=pico_build_context,
+            path_to_dockerfile=pico_build_context / "Dockerfile.picobase",
+        )
+    )
+    host = create_autospec(PicoHost, instance=True)
+    host.put_file.return_value = '{"Latency":{"value":42,"unit":"microseconds"}}'
+    manager = PicoHWManager(host, compiler)
+    manager.install_code_on_target(Path("code/measure_latency"), Metric.LATENCY)
+    manager.measure_metric(Metric.LATENCY, model_path)
+
+    executable = pico_build_context / "bin/measure_latency.uf2"
+    assert executable.stat().st_size > 0
+    host.put_file.assert_called_once_with(executable, None)

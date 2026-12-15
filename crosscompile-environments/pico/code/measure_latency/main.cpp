@@ -1,89 +1,109 @@
-#include <cstdio>
 #include <cstdint>
-#include <cmath>
-#include <memory>
+#include <cstdio>
+#include <optional>
 
-#include "pico/stdio.h"
+#include "pico/bootrom.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
-#include "pico/bootrom.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
-#include "mnist_features.h"
-#include "mnist_labels.h"
 
 #include "model.h"
-#include "tflite_interpreter.h"
-#include "signal_queue.h"
-#include "output_functions.h"
-#include "hardware_setup.h"
-#include "adxl345.h"
-
-const uint32_t TENSOR_ARENA_SIZE = (60 * 1024);
-const uint32_t CHANNEL_COUNT = 1;
-const uint32_t INPUT_FEATURE_COUNT = CHANNEL_COUNT * 784;
-const uint32_t OUTPUT_FEATURE_COUNT = 10;
-const uint32_t INFERENCE_EVERY_NTH_POINTS = 10;
-
-std::unique_ptr<TfLiteInterpreter> interpreter = nullptr;
-
-std::unique_ptr<TfLiteInterpreter> getInterpreter()
-{
-    std::unique_ptr<tflite::MicroMutableOpResolver<11>> resolver(new tflite::MicroMutableOpResolver<11>());
-
-#if __has_include("resolver_ops.h")
 #include "resolver_ops.h"
-#endif
+#include "tflite_interpreter.h"
 
-    // printf("Added layers\n");
-    std::unique_ptr<TfLiteInterpreter> interpreter(new TfLiteInterpreter(model_tflite, *resolver, TENSOR_ARENA_SIZE));
+namespace
+{
+constexpr int warmupRuns = 10;
+constexpr int measuredRuns = 256;
+constexpr uint32_t serialStartupDelayMs = 2000;
+constexpr uint32_t delayBeforeResetMs = 2000;
 
-    // printf("Created Interpreter pointer.\n");
-    interpreter->initialize();
-
-    // printf("Initialized Interpreter.\n");
-    return interpreter;
+void reportError(const char* message)
+{
+    printf("{\"Latency\":{\"value\":-1,\"unit\":\"Error\",\"message\":\"%s\"}}\n", message);
 }
 
-void doFirmwareUpgradeReset()
+void reportLatency(uint64_t averageUs)
 {
-    reset_usb_boot(1, 0);
+    printf("{\"Latency\":{\"value\":%llu,\"unit\":\"microseconds\"}}\n", averageUs);
 }
-int runInference(int dataset_size, float *inputBuffer)
+
+TfLiteInterpreter* initializeLatencyInterpreter()
 {
-    float outputBuffer[OUTPUT_FEATURE_COUNT];
-    int correct = 0;
-    for (uint32_t sample_index = 0; sample_index < dataset_size; sample_index++)
+    static LatencyResolver resolver;
+    if (!registerOperators(resolver))
     {
-
-        int result = interpreter->runInference(inputBuffer, outputBuffer);
-        if (mnist_labels[sample_index] == result)
-        {
-            correct++;
-        }
+        reportError("Operator registration failed");
+        return nullptr;
     }
 
-    return correct;
+    alignas(16) static uint8_t tensorArena[LATENCY_TENSOR_ARENA_BYTES];
+    static TfLiteInterpreter interpreter(model_tflite, resolver, sizeof(tensorArena), tensorArena);
+    const auto status = interpreter.initialize();
+    if (status == TfLiteInterpreter::Ready)
+    {
+        return &interpreter;
+    }
+
+    reportError(status == TfLiteInterpreter::UnsupportedSchema
+                    ? "Unsupported model schema"
+                    : "Tensor allocation failed");
+    return nullptr;
 }
+
+bool runInferences(TfLiteInterpreter& interpreter, int count)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        if (interpreter.invoke() != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<uint64_t> measureAverageLatencyUs(TfLiteInterpreter& interpreter)
+{
+    const uint64_t startUs = time_us_64();
+    if (!runInferences(interpreter, measuredRuns))
+    {
+        return std::nullopt;
+    }
+    return (time_us_64() - startUs) / measuredRuns;
+}
+
+void runLatencyBenchmark()
+{
+    auto* interpreter = initializeLatencyInterpreter();
+    if (!interpreter)
+    {
+        return;
+    }
+    if (interpreter->prepareSyntheticInputs() != 0)
+    {
+        return reportError("Invalid or unsupported input tensor");
+    }
+    if (!runInferences(*interpreter, warmupRuns))
+    {
+        return reportError("Warmup failed");
+    }
+
+    const auto averageUs = measureAverageLatencyUs(*interpreter);
+    if (!averageUs)
+    {
+        return reportError("Inference failed");
+    }
+    reportLatency(*averageUs);
+}
+} // namespace
 
 int main()
 {
     stdio_init_all();
-    sleep_ms(2000);
-    uint64_t current_time, previous_time;
-    int dataset_size = 256;
-    static float inputBuffer[INPUT_FEATURE_COUNT];
-    std::fill_n(inputBuffer, INPUT_FEATURE_COUNT, 0.5);
-    interpreter = getInterpreter();
-    previous_time = to_us_since_boot(get_absolute_time());
-    int correct = runInference(dataset_size, inputBuffer);
-    current_time = to_us_since_boot(get_absolute_time());
-
-    uint64_t latency_us = current_time - previous_time;
-
-    printf("{ \"Latency\": { \"value\": %llu, \"unit\": \"microseconds\"}}", latency_us / dataset_size);
-
-    sleep_ms(2000);
-    doFirmwareUpgradeReset();
-
+    sleep_ms(serialStartupDelayMs);
+    runLatencyBenchmark();
+    sleep_ms(delayBeforeResetMs);
+    reset_usb_boot(1, 0);
     return 0;
 }
