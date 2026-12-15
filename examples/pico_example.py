@@ -2,21 +2,21 @@ import logging.config
 from pathlib import Path
 
 import torch
+from optuna.samplers import NSGAIISampler
 from torchvision.transforms import transforms
 
-from elasticai.explorer import get_path_to_project, get_path_to_pico_environment
+from elasticai.explorer import get_path_to_pico_environment, get_path_to_project
 from elasticai.explorer.explorer import Explorer
-from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
+from elasticai.explorer.hw_nas.hw_nas import HWNASParameters
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams
 from elasticai.explorer.platforms.deployment.device_communication import SerialParams
 from elasticai.explorer.platforms.deployment.hw_manager import Metric
 from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
 from elasticai.explorer.utils.data_utils import setup_mnist_for_cpp
-
 from examples.example_helpers import (
     measure_on_device,
-    setup_knowledge_repository,
     setup_example_optimization_criteria,
+    setup_knowledge_repository,
 )
 
 logging.config.fileConfig(get_path_to_project() / "logging.conf", disable_existing_loggers=False)
@@ -36,9 +36,7 @@ def search_generate_measure_for_pico(
     explorer.choose_target_hw("pico", compiler_params, serial_params)
     explorer.generate_search_space(search_space)
 
-    transf = transforms.Compose(
-        [transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))]
-    )
+    transf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
     path_to_dataset = get_path_to_project() / Path("data/mnist")
     root_dir_cpp_mnist = get_path_to_project() / Path("data/cpp-mnist")
     setup_mnist_for_cpp(path_to_dataset, root_dir_cpp_mnist, transf)
@@ -50,10 +48,8 @@ def search_generate_measure_for_pico(
     criteria = setup_example_optimization_criteria(dataset_spec, device)
 
     top_models = explorer.search(
-        search_strategy=SearchStrategy.EVOLUTIONARY_SEARCH,
-        hw_nas_parameters=HWNASParameters(
-            max_search_trials=max_search_trials, top_n_models=top_n_models
-        ),
+        sampler=NSGAIISampler(),
+        hw_nas_parameters=HWNASParameters(max_search_trials=max_search_trials, top_n_models=top_n_models),
         optimization_criteria=criteria,
     )
 

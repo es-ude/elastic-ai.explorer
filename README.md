@@ -61,6 +61,42 @@ python -m elasticai.explorer.platforms.deployment.libtorch_installer {rpi4|rpi5}
 
 After this you can use the System Tests by creating your own system_test_settings.toml as shown in example_system_test_settings.toml in the system test folder. Similarly, you can use the example (pi_example.py) by adding your RPi's credentials to the SSHParams. 
 
+## Export a PyTorch model to LiteRT
+
+Install the converter with `uv sync --group pico`. Export runs locally without Docker or a device.
+
+```python
+from pathlib import Path
+
+import torch
+from torch import nn
+
+from elasticai.explorer.platforms.generator.litert_generator import LitertGenerator
+
+model = nn.Sequential(nn.Conv1d(2, 4, 3), nn.ReLU(), nn.Flatten())
+sample = torch.randn(1, 2, 32)
+converted = LitertGenerator().generate(model, Path("exports/signal"), sample)
+prediction = converted(sample)
+```
+
+This writes `exports/signal.tflite` and `exports/signal.cpp`. Pass the same input shape
+and layout you use for PyTorch inference. A tuple supplies positional inputs and
+a dictionary supplies named inputs. Export uses a CPU copy in evaluation mode and
+converts floating-point weights and inputs to float32. Use float32 for floating-point
+inputs when calling the converted model.
+Full precision is the default. Use `quantization="int8"` for dynamic quantization of
+supported weights with floating-point inputs and outputs.
+
+`Explorer.generate_for_hw_platform()` creates a batch of one from a dataset item.
+Datasets can return features alone or a `(features, target)` pair. For custom collation,
+sequence-first models or already batched data, pass `input_sample=...` to supply the
+exact model inputs. The example determines the exported shapes.
+
+LiteRT must support the model's operators. A successful export alone does not establish
+Pico compatibility. The bundled Pico measurement firmware assumes a single float32
+input with 784 values and a single float32 output with 10 values. Use firmware that
+matches your model's tensors, operators and memory requirements.
+
 ## Set up your Raspberry Pi Pico for Deployment
 There should be no setup on device necessary, just connect the Pico with your host PC and find the correct device path (on Linux probably `/media/RPI-RP2`). Additionally, it can be necessary to add the user to dialout and tty group at the serial port (default is `/dev/ttyACM0`) in order to communicate over the serial connection.
 

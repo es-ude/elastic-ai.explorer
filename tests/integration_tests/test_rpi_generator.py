@@ -8,7 +8,7 @@ from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams, RPICompiler
 from elasticai.explorer.platforms.deployment.device_communication import RPiHost, SSHParams
 from elasticai.explorer.platforms.deployment.hw_manager import RPiHWManager
-from elasticai.explorer.platforms.generator.generator import RPiGenerator
+from elasticai.explorer.platforms.generator.RPIGenerator import RPiGenerator
 from elasticai.explorer.training.data import BaseDataset, DatasetSpecification
 from tests.integration_tests.samples.sample_MLP import SampleMLP
 

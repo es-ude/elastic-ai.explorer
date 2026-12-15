@@ -6,8 +6,10 @@ from typing import Any, Callable, List, Optional, Union
 
 import numpy as np
 import pandas as pd
-from torch.utils.data import Dataset
+from PIL import Image
+from torch.utils.data import Dataset, default_collate
 from torchvision.datasets import MNIST
+from torchvision.transforms.functional import to_tensor
 
 logger = logging.getLogger("explorer.data")
 
@@ -24,7 +26,7 @@ class BaseDataset(Dataset):
 
 @dataclass
 class DatasetSpecification:
-    dataset: BaseDataset
+    dataset: Dataset
 
     # deployable_dataset_path is the path to the data that can be deployed to the target device for testing.
     # If dataset deployment is not necessary, leave it unspecified. Specifics have to be implemented in corresponding Generator.
@@ -33,6 +35,20 @@ class DatasetSpecification:
     train_val_test_ratio: List[float] = field(default_factory=lambda: [0.7, 0.1, 0.2])
     shuffle: bool = False
     split_seed: int = 42
+
+    def example_input(self):
+        """Batch one example, accepting features alone or a (features, target) pair."""
+        try:
+            sample = next(iter(self.dataset))
+        except StopIteration as exc:
+            raise ValueError("Cannot infer model inputs from an empty dataset.") from exc
+
+        features = sample[0] if isinstance(sample, (tuple, list)) else sample
+        if isinstance(features, Image.Image):
+            features = to_tensor(features)
+        batch = default_collate([features])
+        # PyTorch collates tuples of inputs into a list of batched tensors.
+        return tuple(batch) if isinstance(batch, list) else batch
 
 
 class RootedDataset(BaseDataset):

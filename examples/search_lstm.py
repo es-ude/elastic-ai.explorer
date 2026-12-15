@@ -8,9 +8,8 @@ from elasticai.explorer.hw_nas import hw_nas
 from elasticai.explorer.hw_nas.estimators import TrainMetricsEstimator
 from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
 from elasticai.explorer.hw_nas.search_space.utils import yaml_to_dict
-from elasticai.explorer.platforms.generator.generator import RPiGenerator
-
-from elasticai.explorer.training.data import DatasetSpecification, BaseDataset
+from elasticai.explorer.platforms.generator.RPIGenerator import RPiGenerator
+from elasticai.explorer.training.data import BaseDataset, DatasetSpecification
 from elasticai.explorer.training.trainer import SupervisedTrainer
 
 

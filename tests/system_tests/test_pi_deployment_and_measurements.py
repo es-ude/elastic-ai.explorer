@@ -20,7 +20,7 @@ from elasticai.explorer.platforms.deployment.hw_manager import (
     Metric,
     RPiHWManager,
 )
-from elasticai.explorer.platforms.generator.generator import RPiGenerator
+from elasticai.explorer.platforms.generator.RPIGenerator import RPiGenerator
 from elasticai.explorer.training import data
 from tests.integration_tests.samples.sample_MLP import SampleMLP
 
