@@ -27,7 +27,7 @@ from tests.integration_tests.samples.sample_MLP import SampleMLP
 
 class TestDeploymentAndMeasurement:
     def setup_class(self):
-        with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
+        with open(get_path_to_project() / "tests/system_tests/system_test_settings.toml", "rb") as f:
             config = tomllib.load(f)
 
         ssh_params = SSHParams(
@@ -105,7 +105,7 @@ class TestDeploymentAndMeasurement:
 
 class TestLatencyEstimator:
     def setup_class(self):
-        with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
+        with open(get_path_to_project() / "tests/system_tests/system_test_settings.toml", "rb") as f:
             config = tomllib.load(f)
 
         ssh_params = SSHParams(hostname=config["RPI_HOSTNAME"], username=config["RPI_USERNAME"])

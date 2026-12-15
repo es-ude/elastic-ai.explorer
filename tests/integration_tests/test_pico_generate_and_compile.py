@@ -30,7 +30,7 @@ from tests.integration_tests.samples import sample_MLP
 @pytest.mark.hardware
 class TestPicoGenerateAndCompile:
     def setup_method(self):
-        with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
+        with open(get_path_to_project() / "tests/system_tests/system_test_settings.toml", "rb") as f:
             config = tomllib.load(f)
         self.serial_params = SerialParams(device_path=config["PICO_DEVICE_PATH"])
         self.compiler_params = CompilerParams(
