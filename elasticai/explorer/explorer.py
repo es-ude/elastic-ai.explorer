@@ -1,21 +1,24 @@
 import datetime
 import logging
+import os
 from pathlib import Path
-from typing import Optional, Any
+from typing import Any, Optional
+
+import optuna.samplers
 from torch import nn
 
 from elasticai.explorer._helper import get_path_to_experiments
 from elasticai.explorer.hw_nas import hw_nas
+from elasticai.explorer.hw_nas.hw_nas import HWNASParameters
 from elasticai.explorer.hw_nas.optimization_criteria import (
     OptimizationCriteria,
 )
-from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
 from elasticai.explorer.hw_nas.search_space.utils import yaml_to_dict
-from elasticai.explorer.knowledge_repository import KnowledgeRepository, HWPlatform
+from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams
 from elasticai.explorer.platforms.deployment.device_communication import (
-    SSHParams,
     SerialParams,
+    SSHParams,
 )
 from elasticai.explorer.platforms.deployment.hw_manager import (
     HWManager,
@@ -58,7 +61,7 @@ class Explorer:
             self.experiment_name: str = experiment_name
 
     @property
-    def experiment_name(self):  # type: ignore
+    def experiment_name(self):
         return self._experiment_name
 
     @property
@@ -78,7 +81,7 @@ class Explorer:
         return self._plot_dir
 
     @experiment_name.setter
-    def experiment_name(self, value: str):  # type: ignore
+    def experiment_name(self, value: str):
         """Setting experiment name updates the experiment paths as well."""
         self._experiment_name: str = value
         self._experiment_dir: Path = get_path_to_experiments() / self._experiment_name
@@ -95,25 +98,37 @@ class Explorer:
         self.search_space_cfg = yaml_to_dict(path_to_searchspace)
         self.logger.info("Generated search space:\n %s", self.search_space_cfg)
 
+    @property
+    def get_number_configurations(self) -> int:
+        """Returning the number of possible configurations from the search space"""
+        return hw_nas.count_configurations(self.search_space_cfg)[0]
+
     def search(
         self,
-        search_strategy: SearchStrategy = SearchStrategy.RANDOM_SEARCH,
+        sampler: optuna.samplers.BaseSampler,
         optimization_criteria: OptimizationCriteria = OptimizationCriteria(),
         hw_nas_parameters: HWNASParameters = HWNASParameters(),
         dump_configuration: bool = True,
+        direction: hw_nas.SearchOptimization = hw_nas.SearchOptimization.MAXIMIZE,
     ) -> list[Any]:
 
+        max_trials = hw_nas.count_configurations(self.search_space_cfg)
+
         self.logger.info(
-            "Start Hardware NAS with %d number of trials searching for top %d models. ",
+            "Start Hardware NAS with %d number of trials (total: %d, valid: %d) searching for top %d models. ",
             hw_nas_parameters.max_search_trials,
+            max_trials[0],
+            max_trials[1],
             hw_nas_parameters.top_n_models,
         )
         if self.search_space_cfg:
             top_models, model_parameters, metrics = hw_nas.search(
+                path2study=self._experiment_dir,
+                sampler=sampler,
                 search_space_cfg=self.search_space_cfg,
-                search_strategy=search_strategy,
-                hw_nas_parameters=hw_nas_parameters,
                 optimization_criteria=optimization_criteria,
+                hw_nas_parameters=hw_nas_parameters,
+                direction=direction,
             )
         else:
             self.logger.error(
@@ -123,15 +138,13 @@ class Explorer:
         data_utils.save_list_to_json(
             model_parameters, path_to_dir=self._model_dir, filename="models.json"
         )
-        data_utils.save_list_to_json(
-            metrics, path_to_dir=self._metric_dir, filename="metrics.json"
-        )
+        data_utils.save_list_to_json(metrics, path_to_dir=self._metric_dir, filename="metrics.json")
 
         if dump_configuration:
             data_utils.save_to_toml(
                 dataclass_instance_to_toml(
                     hw_nas_parameters,
-                    additional_info={"search_strategy": search_strategy.value},
+                    additional_info={},
                 ),
                 self._experiment_dir,
                 "hw_nas_params.toml",
@@ -144,19 +157,26 @@ class Explorer:
 
         return top_models
 
+    def open_dashboard(self):
+        if (self._experiment_dir / "results.db").exists():
+            self.logger.info(
+                "\n\n=================================\nOpening optuna dashboard ...\n=================================\n"
+            )
+            os.system(f"optuna-dashboard sqlite:////{self._experiment_dir}/results.db")
+        else:
+            self.logger.error("No study results are available")
+
     def choose_target_hw(
         self,
         target_platform_name: str,
         compiler_params: CompilerParams,
         communication_params: SSHParams | SerialParams,
     ):
-        self.target_hw_platform = self.knowledge_repository.fetch_hw_info(
-            target_platform_name
-        )
+        self.target_hw_platform = self.knowledge_repository.fetch_hw_info(target_platform_name)
         self.generator = self.target_hw_platform.model_generator()
         self.hw_manager = self.target_hw_platform.platform_manager(
             self.target_hw_platform.communication_protocol(communication_params),
-            self.target_hw_platform.compiler(compiler_params),
+            self.target_hw_platform.compiler(compiler_params, self.target_hw_platform.id),
         )
         self.logger.info(
             "Configure chosen Target Hardware Platform. Name: %s, HW PLatform:\n%s",
@@ -165,14 +185,17 @@ class Explorer:
         )
 
     def hw_setup_on_target(
-        self, metric_to_source: dict[Metric, Path], data_spec: data.DatasetSpecification
+        self, measurement_source_path_by_metric: dict[Metric, Path], data_spec: data.DatasetSpecification
     ):
         """
         Args:
-            path_to_testdata: Path to testdata. Format depends on the HWManager implementation. This is not here anymore
-            metric_to_source: Dictionary mapping Metric to source code Path inside the docker context. this doesn't explain anything
-              E.g.: metric_to_source = {Metric.ACCURACY: Path("/path/to/measure_accuracy.cpp")}
-              :param data_spec: this is missing
+            measurement_source_path_by_metric:
+                Dictionary of source code paths of the programs used for taking
+                measurements, keyed by the corresponding measured metric.
+                For example: measurement_source_path_by_metric = {Metric.ACCURACY: Path("/path/to/measure_accuracy.cpp")}
+            data_spec:
+                Specification of the dataset to install on the target device
+                for on-device measurements.
 
         """
         self.logger.info("Setup Hardware target for experiments.")
@@ -185,7 +208,7 @@ class Explorer:
 
         self.hw_manager.install_dataset_on_target(data_spec)
 
-        for metric, source in metric_to_source.items():
+        for metric, source in measurement_source_path_by_metric.items():
             self.logger.info(f"Installing program for {metric.name}: {source}")
             self.hw_manager.install_code_on_target(source, metric)
 

@@ -1,17 +1,15 @@
 import logging
 import os
+import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
-import subprocess
 from typing import Any, Literal
-import numpy
 
+import numpy
 import torch
 from torch import nn
 
-# from torch.ao.quantization.quantize_pt2e import prepare_pt2e, convert_pt2e
-# # from torch._export import capture_pre_autograd_graph
-# from torch.export import export_for_training
+# from torch._export import capture_pre_autograd_graph
 
 
 class Generator(ABC):
@@ -28,9 +26,7 @@ class Generator(ABC):
 
 class RPiGenerator(Generator):
     def __init__(self):
-        self.logger = logging.getLogger(
-            "explorer.platforms.generator.generator.PIGenerator"
-        )
+        self.logger = logging.getLogger("explorer.platforms.generator.generator.PIGenerator")
 
     def generate(
         self,
@@ -53,8 +49,7 @@ class RPiGenerator(Generator):
         ts_model = torch.jit.script(model)
         path = Path(os.path.realpath(path)).with_suffix(".pt")
         self.logger.info("Save model to %s", path)
-        ts_model.save(path)  # type: ignore
-
+        ts_model.save(path)
         return ts_model
 
 
