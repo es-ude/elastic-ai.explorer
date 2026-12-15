@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from elasticai.explorer.platforms import PlatformID
+
 
 def get_path_to_project(new_folder: str = "") -> Path:
     """Function for getting the path to find the project folder structure in application.
@@ -16,14 +18,8 @@ def get_path_to_project(new_folder: str = "") -> Path:
         current = current.parent
     return (current / new_folder).resolve().absolute()
 
-def get_path_to_crosscompile_environments() -> Path:
-    return get_path_to_project("crosscompile-environments")
-
-def get_path_to_pico_environment() -> Path:
-    return get_path_to_crosscompile_environments() / "pico"
-
-def get_path_to_rbpi_environment() -> Path:
-    return get_path_to_crosscompile_environments() / "rbpi"
+def get_path_to_crosscompile_environments(platform: PlatformID | None = None) -> Path:
+    return get_path_to_project("crosscompile-environments") / platform.value if platform else get_path_to_project("crosscompile-environments")
 
 def get_path_to_experiments() -> Path:
     return get_path_to_project("experiments")
