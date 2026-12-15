@@ -5,7 +5,7 @@ import pytest
 import torch
 from torchvision.transforms import transforms
 
-from elasticai.explorer import get_path_to_project, get_path_to_rbpi_environment
+from elasticai.explorer import get_path_to_project, get_path_to_crosscompile_environments
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.hw_nas.estimators import LatencyEstimator
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
@@ -33,11 +33,15 @@ class TestDeploymentAndMeasurement:
         ssh_params = SSHParams(
             hostname=config["RPI_HOSTNAME"], username=config["RPI_USERNAME"]
         )  # <-- Set the credentials of your RPi
-        compiler_params = CompilerParams()
+        compiler_params = CompilerParams(
+            image_name="cross",
+            build_context_root=get_path_to_crosscompile_environments(),
+            library_path=Path("./code/libtorch"),
+        )
         knowledge_repository = KnowledgeRepository()
         knowledge_repository.register_hw_platform(
             HWPlatform(
-                "rpi5",
+                PlatformID.RPI5,
                 "Raspberry PI 5 with A76 processor and 8GB RAM",
                 RPiGenerator,
                 RPiHWManager,
@@ -61,7 +65,7 @@ class TestDeploymentAndMeasurement:
         metric_to_source = {
             Metric.ACCURACY: Path("code/measure_accuracy_mnist.cpp"),  # test relative path
             Metric.LATENCY: (
-                get_path_to_rbpi_environment() / Path("code/measure_latency.cpp")
+                    get_path_to_crosscompile_environments(PlatformID.RPI5) / Path("code/measure_latency.cpp")
             ),  # test absolute path
         }
         self.RPI5explorer.hw_setup_on_target(
@@ -105,7 +109,11 @@ class TestLatencyEstimator:
             config = tomllib.load(f)
 
         ssh_params = SSHParams(hostname=config["RPI_HOSTNAME"], username=config["RPI_USERNAME"])
-        compiler_params = CompilerParams()
+        compiler_params = CompilerParams(
+            image_name="cross",
+            build_context_root=get_path_to_crosscompile_environments(),
+            library_path=Path("./code/libtorch"),
+        )
 
         host = RPiHost(ssh_params)
         compiler = RPICompiler(compiler_params, target_platform=PlatformID.RPI5)
@@ -113,7 +121,7 @@ class TestLatencyEstimator:
         self.generator = RPiGenerator()
 
         self.hw_manager.install_code_on_target(
-            get_path_to_rbpi_environment() / "code/measure_latency.cpp",
+            get_path_to_crosscompile_environments(PlatformID.RPI5) / "code/measure_latency.cpp",
             Metric.LATENCY,
         )
 
