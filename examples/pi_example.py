@@ -19,7 +19,7 @@ from examples.example_helpers import (
 logging.config.fileConfig(get_path_to_project() / "logging.conf", disable_existing_loggers=False)
 
 logger = logging.getLogger("explorer.main")
-device = str(torch.device("cuda" if torch.cuda.is_available() else "cpu"))
+device = str(torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"))
 
 
 def search_generate_measure_for_pi(

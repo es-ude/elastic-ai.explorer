@@ -8,7 +8,8 @@ sequence:
       depth: [ 1, 2 ]
     linear:
       activation: [ "sigmoid" , "relu"]
-      width: [ 4, 5, 16 ]
+      # The exported LSTM concatenates one tensor per step. Pico TFLM allows up to 10.
+      width: [ 4, 5, 10 ]
   - block:  "2"
     op_candidates:  "lstm"
     type_repeat:

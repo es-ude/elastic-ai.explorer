@@ -7,7 +7,11 @@ import torch
 from torch import nn
 
 from elasticai.explorer.hw_nas.search_space.architecture_components import SimpleLSTM, TimeDistributed
-from elasticai.explorer.platforms.generator.litert_generator import LitertGenerator, _write_model_cpp
+from elasticai.explorer.platforms.generator.litert_generator import (
+    LitertGenerator,
+    _write_model_cpp,
+    logger,
+)
 
 requires_litert = pytest.mark.skipif(find_spec("litert_torch") is None, reason="Install the pico group")
 
@@ -111,7 +115,7 @@ def test_integer_indices_keep_their_dtype(tmp_path):
 
 
 @requires_litert
-def test_dynamic_int8_export(tmp_path):
+def test_dynamic_int8_export(tmp_path, caplog):
     from ai_edge_litert.interpreter import Interpreter
 
     with torch.random.fork_rng(devices=[]):
@@ -120,11 +124,37 @@ def test_dynamic_int8_export(tmp_path):
         model = nn.Sequential(nn.Linear(32, 64), nn.ReLU(), nn.Linear(64, 2))
     path = tmp_path / "quantized.tflite"
     converted = LitertGenerator().generate(model, path, sample, quantization="int8")
+    assert not any(record.name == logger.name for record in caplog.records)
     interpreter = Interpreter(model_path=str(path))
     assert any(t["dtype"] == np.int8 for t in interpreter.get_tensor_details())
     output = converted(sample)
     assert isinstance(output, np.ndarray)
     np.testing.assert_allclose(output, model(sample).detach().numpy(), atol=0.03)
+
+
+@requires_litert
+def test_static_int8_warns_once_for_float_operations_inside_lstm(tmp_path, caplog):
+    model = nn.Sequential(
+        nn.Linear(2, 2),
+        SimpleLSTM(2, 2, 1, False, True, True, 0.0),
+        nn.Flatten(),
+        nn.Linear(8, 2),
+    )
+    path = tmp_path / "recurrent.tflite"
+    LitertGenerator().generate(model, path, torch.randn(1, 4, 2), quantization="int8_static")
+
+    (warning,) = [record for record in caplog.records if record.name == logger.name]
+    assert warning.levelname == "WARNING"
+    assert "quantization of recurrent.tflite is incomplete" in warning.message
+    assert warning.message.count("FULLY_CONNECTED") == 1
+    assert path.with_suffix(".cpp").is_file()
+
+
+@requires_litert
+@pytest.mark.parametrize("quantization", ["full_precision", "int8_static"])
+def test_linear_export_needs_no_quantization_warning(tmp_path, caplog, quantization):
+    LitertGenerator().generate(nn.Linear(4, 2), tmp_path / "linear", torch.randn(1, 4), quantization)
+    assert not any(record.name == logger.name for record in caplog.records)
 
 
 def test_invalid_quantization_is_rejected(tmp_path):

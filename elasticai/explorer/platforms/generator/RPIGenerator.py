@@ -2,12 +2,11 @@ import logging
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
-from typing import Literal
 
 import torch
 from torch import nn
 
-from elasticai.explorer.platforms.generator.generator import Generator, ModelInput
+from elasticai.explorer.platforms.generator.generator import Generator, ModelInput, Quantization
 
 
 def _latency_inputs(sample: ModelInput) -> bytes:
@@ -37,11 +36,11 @@ class RPiGenerator(Generator):
         model: nn.Module,
         path: Path,
         input_sample: ModelInput | None = None,
-        quantization: Literal["full_precision", "int8"] = "full_precision",
+        quantization: Quantization = "full_precision",
     ):
         """Export a CPU TorchScript model. Supply input_sample for latency measurements."""
-        if quantization == "int8":
-            raise NotImplementedError("int8-Quantization is currently not supported.")
+        if quantization != "full_precision":
+            raise NotImplementedError(f"RPiGenerator does not support {quantization} quantization.")
 
         output_path = path.resolve().with_suffix(".pt")
         output_path.parent.mkdir(parents=True, exist_ok=True)

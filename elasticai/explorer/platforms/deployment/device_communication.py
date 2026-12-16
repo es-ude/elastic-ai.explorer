@@ -29,6 +29,10 @@ class SSHException(Exception):
     pass
 
 
+class RemoteCommandError(SSHException):
+    """The remote program returned a nonzero exit status after connecting."""
+
+
 class Host(ABC):
     @abstractmethod
     def __init__(self, params):
@@ -65,7 +69,7 @@ class RPiHost(Host):
             self._raise_authentication_err(exc)
 
         if result.failed:
-            raise SSHException(
+            raise RemoteCommandError(
                 "The command `{0}` on host {1} failed with the error: {2}".format(
                     command, self.hostname, str(result.stderr)
                 )
@@ -115,16 +119,14 @@ class PicoHost(Host):
         return line
 
     def put_file(self, local_path: Path, remote_path: str | None) -> str:
-        time_passed = 0
-        sleep_interval = 0.5
         self.logger.info("Wait for pico to deploy...")
+        deadline = time.monotonic() + self.timeout_s
         while not os.path.isdir(self.host_name):
-            time.sleep(sleep_interval)
-            time_passed = time_passed + sleep_interval
-            if time_passed > self.timeout_s:
-                time.sleep(4)
-                self.logger.error("Timeout on Pico-Communication")
-                self.logger.info("Manual Reboot necessary")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Pico BOOTSEL volume {self.host_name} did not appear within {self.timeout_s}s"
+                )
+            time.sleep(0.5)
 
         shutil.copyfile(
             local_path,
@@ -134,16 +136,11 @@ class PicoHost(Host):
 
     def _wait_for_pico(self, port):
         self.logger.info("Wait for pico answer on Port " + port + "...")
-        time_passed = 0
-        sleep_interval = 0.5
+        deadline = time.monotonic() + self.timeout_s
         while not os.path.exists(port):
-            time.sleep(sleep_interval)
-            time_passed = time_passed + sleep_interval
-            if time_passed > self.timeout_s:
-                self.logger.error("Timeout on Pico-Communication")
-                exit(-1)
-
-        time.sleep(1.0)
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Pico serial port {port} did not appear within {self.timeout_s}s")
+            time.sleep(0.05)
 
     def _read_serial_once(
         self,
@@ -155,8 +152,10 @@ class PicoHost(Host):
         while True:
             try:
                 line = ser.readline().decode("utf-8", errors="ignore").strip()
-                if line:
+                if line.startswith("{"):
                     last_line = line
+                elif line:
+                    self.logger.warning("Pico firmware: %s", line)
             except serial.SerialException:
                 break
             if time_passed_s > self.timeout_s:

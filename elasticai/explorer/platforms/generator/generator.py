@@ -6,6 +6,7 @@ import torch
 from torch import nn
 
 type ModelInput = torch.Tensor | tuple[torch.Tensor, ...] | dict[str, torch.Tensor]
+type Quantization = Literal["full_precision", "int8", "int8_static"]
 
 
 class Generator(ABC):
@@ -15,6 +16,6 @@ class Generator(ABC):
         model: nn.Module,
         path: Path,
         input_sample: ModelInput,
-        quantization: Literal["full_precision"] = "full_precision",
+        quantization: Quantization = "full_precision",
     ) -> Any:
         pass

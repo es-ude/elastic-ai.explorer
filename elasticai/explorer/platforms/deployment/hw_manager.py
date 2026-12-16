@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from elasticai.explorer import get_path_to_pico_environment, get_path_to_rbpi_environment
-from elasticai.explorer.platforms.deployment.compiler import Compiler, RPICompiler
+from elasticai.explorer.platforms.deployment.compiler import Compiler, PicoCompiler, RPICompiler
 from elasticai.explorer.platforms.deployment.device_communication import (
     Host,
     PicoHost,
@@ -187,7 +187,9 @@ class CommandBuilder:
 
 
 class PicoHWManager(HWManager):
-    def __init__(self, target: PicoHost, compiler: Compiler):
+    compiler: PicoCompiler
+
+    def __init__(self, target: PicoHost, compiler: PicoCompiler):
 
         self.logger = logging.getLogger("explorer.platforms.deployment.manager.PicoHWManager")
         self.logger.info("Initializing Pico Hardware Manager...")
@@ -247,14 +249,18 @@ class PicoHWManager(HWManager):
 
         self.deploy_model(path_to_model)
         path_to_resolver = self.build_context / source / "resolver_ops.h"
-        tflite_to_resolver.generate_resolver_h(path_to_model, path_to_resolver)
+        tflite_to_resolver.generate_resolver_h(
+            path_to_model, path_to_resolver, self.compiler.resolver_methods
+        )
 
         path_to_executable = self.compiler.compile_code(source)
         self.measurements = self.target.put_file(path_to_executable, None)
         if self.measurements:
             measurement = self._parse_measurement(self.measurements)
         else:
-            return self._parse_measurement('{"' + metric.value + '": { "value": -1, "unit": "Error"}}')
+            return {
+                metric.value: {"value": -1, "unit": "Error", "message": "No serial response from Pico"}
+            }
 
         self.logger.debug("Measurement on device: %s ", measurement)
         return measurement

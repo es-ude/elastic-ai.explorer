@@ -25,9 +25,23 @@ void reportAccuracy(size_t correct)
     printf("{\"Accuracy\":{\"value\":%.3f,\"unit\":\"percent\"}}\n", percent);
 }
 
+size_t elementCount(const TfLiteTensor& tensor)
+{
+    if (tensor.type == kTfLiteFloat32 && tensor.data.f)
+    {
+        return tensor.bytes / sizeof(float);
+    }
+    if (tensor.type == kTfLiteInt8 && tensor.data.int8 &&
+        std::isfinite(tensor.params.scale) && tensor.params.scale > 0)
+    {
+        return tensor.bytes;
+    }
+    return 0;
+}
+
 bool matchesDataset(const TfLiteTensor& input)
 {
-    if (input.type != kTfLiteFloat32 || !input.data.f || input.bytes != sizeof(dataset::features[0]))
+    if (elementCount(input) != dataset::featureCount)
     {
         return false;
     }
@@ -52,7 +66,7 @@ bool matchesDataset(const TfLiteTensor& input)
 
 bool isSingleScoreVector(const TfLiteTensor& output)
 {
-    if (output.type != kTfLiteFloat32 || !output.data.f || output.bytes == 0)
+    if (elementCount(output) == 0)
     {
         return false;
     }
@@ -61,8 +75,34 @@ bool isSingleScoreVector(const TfLiteTensor& output)
     return shape.size <= 1 || (shape.size == 2 && shape.data[0] == 1);
 }
 
-std::optional<uint32_t> predictClass(const float* scores, size_t scoreCount)
+void loadFeatures(TfLiteTensor& input, const float* features)
 {
+    if (input.type == kTfLiteFloat32)
+    {
+        std::copy_n(features, dataset::featureCount, input.data.f);
+        return;
+    }
+    for (size_t i = 0; i < dataset::featureCount; ++i)
+    {
+        const float quantized = std::round(features[i] / input.params.scale) + input.params.zero_point;
+        input.data.int8[i] = static_cast<int8_t>(std::clamp(quantized, -128.0f, 127.0f));
+    }
+}
+
+std::optional<uint32_t> predictClass(const TfLiteTensor& output, size_t scoreCount)
+{
+    if (output.type == kTfLiteInt8)
+    {
+        const auto* scores = output.data.int8;
+        if (scoreCount == 1)
+        {
+            const float score = (scores[0] - output.params.zero_point) * output.params.scale;
+            return score >= dataset::binaryThreshold ? 1 : 0;
+        }
+        // A shared positive scale and zero point preserve the order of the scores.
+        return std::max_element(scores, scores + scoreCount) - scores;
+    }
+    const auto* scores = output.data.f;
     for (size_t i = 0; i < scoreCount; ++i)
     {
         if (!std::isfinite(scores[i]))
@@ -77,9 +117,9 @@ std::optional<uint32_t> predictClass(const float* scores, size_t scoreCount)
     return argmax(scores, scoreCount);
 }
 
-void evaluateSamples(TfLiteInterpreter& interpreter, float* input, const TfLiteTensor& output)
+void evaluateSamples(TfLiteInterpreter& interpreter, TfLiteTensor& input, const TfLiteTensor& output)
 {
-    const size_t scoreCount = output.bytes / sizeof(float);
+    const size_t scoreCount = elementCount(output);
     const size_t classCount = scoreCount == 1 ? 2 : scoreCount;
     size_t correct = 0;
     for (size_t i = 0; i < dataset::sampleCount; ++i)
@@ -89,13 +129,13 @@ void evaluateSamples(TfLiteInterpreter& interpreter, float* input, const TfLiteT
             return reportError("Class index exceeds the model's class range");
         }
 
-        std::copy_n(dataset::features[i], dataset::featureCount, input);
+        loadFeatures(input, dataset::features[i]);
         if (interpreter.invoke() != 0)
         {
             return reportError("Inference failed");
         }
 
-        const auto prediction = predictClass(output.data.f, scoreCount);
+        const auto prediction = predictClass(output, scoreCount);
         if (!prediction)
         {
             return reportError("Non-finite class score");
@@ -111,13 +151,13 @@ void measureAccuracy(TfLiteInterpreter& interpreter)
     const auto* output = interpreter.getOutput(0);
     if (!input || interpreter.getInput(1) || !matchesDataset(*input))
     {
-        return reportError("Expected one float32 input matching the dataset");
+        return reportError("Expected one float32 or int8 input matching the dataset");
     }
     if (!output || interpreter.getOutput(1) || !isSingleScoreVector(*output))
     {
-        return reportError("Expected one float32 class score vector");
+        return reportError("Expected one float32 or int8 class score vector");
     }
-    evaluateSamples(interpreter, input->data.f, *output);
+    evaluateSamples(interpreter, *input, *output);
 }
 } // namespace
 

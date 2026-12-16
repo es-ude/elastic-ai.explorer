@@ -38,3 +38,8 @@ WORKDIR /code/build
 ARG PICO_BOARD=pico
 RUN cmake -DPICO_SDK_PATH=$PICO_SDK_PATH -DPICO_BOARD="$PICO_BOARD" ..
 RUN make -j$(nproc) pico-tflmicro
+
+COPY extract_resolver.py /opt/extract_resolver.py
+RUN python3 /opt/extract_resolver.py \
+    "$TFLITE_PATH/src/tensorflow/lite/micro/micro_mutable_op_resolver.h" /opt/tflm-resolver.json
+LABEL org.elasticai.pico.resolver="1"

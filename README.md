@@ -85,7 +85,14 @@ a dictionary supplies named inputs. Export uses a CPU copy in evaluation mode an
 converts floating-point weights and inputs to float32. Use float32 for floating-point
 inputs when calling the converted model.
 Full precision is the default. Use `quantization="int8"` for dynamic quantization of
-supported weights with floating-point inputs and outputs.
+supported weights with floating-point inputs and outputs. The Pico's fully connected
+kernel rejects this combination. For Pico inference, use `quantization="int8_static"`
+to quantize both weights and activations. The generator calibrates the ranges on
+`input_sample`, so supply representative values. Check the exported tensor types
+before calling the converted model locally, as it can require INT8 inputs.
+If any operators still use floating-point tensors after static INT8 conversion,
+the generator logs their names and keeps the exported model. This can happen
+with LSTMs even when the model inputs and outputs are INT8.
 
 `Explorer.generate_for_hw_platform()` creates a batch of one from a dataset item.
 Datasets can return features alone or a `(features, target)` pair. For custom collation,
@@ -133,7 +140,9 @@ for inference. Each item must supply one fixed-shape input and a zero-based inte
 class index. Each float32 feature and each label uses four bytes. Reduce the count
 if the firmware exceeds flash capacity. Changing the samples requires recompilation.
 
-Accuracy supports one float32 input and one float32 output per sample. For a vector of
+Accuracy supports one input and one output per sample, each float32 or per-tensor
+INT8. Keep dataset features and thresholds in their original floating-point units.
+The firmware converts them using the model's quantization parameters. For a vector of
 class scores the largest score wins. A single probability predicts class 1 at or above
 0.5. For a single logit, use `AccuracyMeasurement(dataset=evaluation, binary_threshold=0.0)`.
 
@@ -205,6 +214,12 @@ the first build and its own output directory under `crosscompile-environments/pi
 | Pico (RP2040) | `pico` | `RPI-RP2` | `picobase:pico` | `bin/pico` |
 | Pico 2 (RP2350, Arm) | `pico2` | `RP2350` | `picobase:pico2` | `bin/pico2` |
 
+Each base image extracts the built-in operator registrations from its own
+`micro_mutable_op_resolver.h`. The compiler reads that list once and generates
+`resolver_ops.h` with just the operators each model needs. Images that predate
+this feature are rebuilt automatically. Custom operators still require separate
+kernel support. A registration alone does not guarantee support for all tensor types.
+
 In Python, register `create_pico_platform(PlatformID.PICO2)` from
 `elasticai.explorer.platforms.pico` with your knowledge repository and call
 `explorer.choose_target_hw(PlatformID.PICO2, PicoCompilerParams(), serial_params)`.
@@ -215,6 +230,36 @@ latency and 100 KiB for accuracy. The Pico 2 defaults to 256 KiB for each.
 To adjust either size, pass `latency_tensor_arena_bytes` or
 `accuracy_tensor_arena_bytes` to `PicoCompilerParams` in
 `elasticai.explorer.platforms.deployment.compiler`.
+
+### Compare FP32 and INT8 on the same board
+
+```bash
+uv run --group pico python -m examples.pico_example --board pico2 --quantization both
+```
+
+`both` retrains each selected MNIST classifier once and exports the same weights
+as FP32 and static INT8. It flashes four programs per model to measure accuracy
+on the same first 100 test images and latency with synthetic inputs. The example
+prints both sets of results and saves them in `experiments/<run>/experiment_data.csv`.
+The `models` directory contains separate `model_0_fp32.tflite` and
+`model_0_int8.tflite` files and their C++ arrays.
+
+The Pico and Raspberry Pi examples log a warning and continue with the next
+variant or model if export fails or the board cannot run the model. If only
+one measurement fails, the examples still try the other metric. The CSV keeps
+each model on its original row, leaves failed measurements blank and records
+the target and reason in an error column. Connection failures and unrelated
+build errors still stop the run.
+
+Use `--quantization int8` for static INT8 alone. Use `both` for a direct
+comparison, since separate runs search and train independently. The example
+uses `pico_search_space.yaml` for all modes. Its LSTM can retain floating-point
+operations. For a fully connected model that supports integer inference, use
+`pico_int8_search_space.yaml` as the search space in `pico_example.py`.
+
+The Pico runtime accepts up to 10 inputs per `CONCATENATION` operation.
+In this example, the linear layer before the LSTM determines the sequence
+length, and the exported LSTM concatenates one tensor per time step.
 
 ### Pico system tests
 

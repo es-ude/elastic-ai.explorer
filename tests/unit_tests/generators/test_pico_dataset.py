@@ -77,7 +77,7 @@ def test_invalid_dataset_is_rejected_before_writing_header(tmp_path, dataset, me
 
 
 def test_accuracy_dataset_is_staged_only_when_needed(tmp_path, pico_build_context, monkeypatch):
-    compiler = Mock(context_path=pico_build_context)
+    compiler = Mock(context_path=pico_build_context, resolver_methods={"ADD": "AddAdd"})
     host = Mock()
     host.put_file.return_value = "{}"
     manager = PicoHWManager(host, compiler)

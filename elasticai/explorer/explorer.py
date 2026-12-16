@@ -25,7 +25,7 @@ from elasticai.explorer.platforms.deployment.hw_manager import (
     HWManager,
     Metric,
 )
-from elasticai.explorer.platforms.generator.generator import Generator, ModelInput
+from elasticai.explorer.platforms.generator.generator import Generator, ModelInput, Quantization
 from elasticai.explorer.training import data
 from elasticai.explorer.utils import data_utils
 from elasticai.explorer.utils.logging_utils import (
@@ -225,13 +225,14 @@ class Explorer:
         dataset_spec: data.DatasetSpecification,
         *,
         input_sample: ModelInput | None = None,
+        quantization: Quantization = "full_precision",
     ) -> Any:
         """Use a batch of one from the dataset or supply model-ready inputs for custom datasets."""
         model_path = self._model_dir / model_name
         if self.generator:
             if input_sample is None:
                 input_sample = dataset_spec.example_input()
-            return self.generator.generate(model, model_path, input_sample)
+            return self.generator.generate(model, model_path, input_sample, quantization=quantization)
         else:
             self.logger.error(
                 "Generator is not initialized! First run choose_target_hw(deploy_cfg), before generate_for_hw_platform()"

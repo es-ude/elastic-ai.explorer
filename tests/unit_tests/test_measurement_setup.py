@@ -2,10 +2,13 @@ from pathlib import Path
 from unittest.mock import Mock, create_autospec
 
 import pytest
+import serial
 import torch
 from torch.utils.data import Subset, TensorDataset
 
 from elasticai.explorer import AccuracyMeasurement, Explorer, KnowledgeRepository
+from elasticai.explorer.platforms.deployment import device_communication
+from elasticai.explorer.platforms.deployment.device_communication import PicoHost, SerialParams
 from elasticai.explorer.platforms.deployment.hw_manager import (
     HWManager,
     Metric,
@@ -51,6 +54,33 @@ def test_hardware_setup_only_registers_the_measurement_program(metric):
     manager.setup_accuracy_measurement.assert_not_called()
 
 
+def test_missing_pico_volume_stops_waiting(tmp_path):
+    host = PicoHost(SerialParams(tmp_path / "missing"))
+    host.timeout_s = 0
+    with pytest.raises(TimeoutError, match="BOOTSEL"):
+        host.put_file(tmp_path / "model.uf2", None)
+
+
+def test_pico_reads_early_firmware_errors(tmp_path, monkeypatch, caplog):
+    port = tmp_path / "serial"
+    port.touch()
+    host = PicoHost(SerialParams(tmp_path, str(port)))
+    sleep = Mock()
+    monkeypatch.setattr(device_communication.time, "sleep", sleep)
+    connection = Mock()
+    result = b'{"Accuracy":{"value":-1,"unit":"Error","message":"Tensor allocation failed"}}'
+    connection.readline.side_effect = [
+        b"num_inputs <= kMaxInputNum was not true",
+        result,
+        b"Resetting",
+        serial.SerialException("disconnected"),
+    ]
+    host._wait_for_pico(str(port))
+    sleep.assert_not_called()
+    assert host._read_serial_once(connection) == result.decode()
+    assert "kMaxInputNum" in caplog.text
+
+
 def test_pico_accuracy_uses_current_settings_only_when_measured(
     tmp_path, pico_build_context, evaluation, monkeypatch
 ):
@@ -60,7 +90,8 @@ def test_pico_accuracy_uses_current_settings_only_when_measured(
     (explorer.model_dir / "classifier.cpp").write_text("// model")
     host = Mock()
     host.put_file.return_value = "{}"
-    explorer.hw_manager = PicoHWManager(host, Mock(context_path=pico_build_context))
+    compiler = Mock(context_path=pico_build_context, resolver_methods={"ADD": "AddAdd"})
+    explorer.hw_manager = PicoHWManager(host, compiler)
     monkeypatch.setattr(tflite_to_resolver, "get_tflite_ops", lambda path: ["ADD"])
     header = pico_build_context / "code/data/dataset.h"
     explorer.hw_setup_on_target(

@@ -1,9 +1,12 @@
+import json
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from python_on_whales import docker
+from python_on_whales.exceptions import DockerException, NoSuchImage
 
 from elasticai.explorer import get_path_to_pico_environment, get_path_to_rbpi_environment
 from elasticai.explorer.platforms import PlatformID
@@ -109,6 +112,10 @@ class RPICompiler(Compiler):
         return path_to_executable
 
 
+class FirmwareSizeError(RuntimeError):
+    """The model and measurement firmware exceed the target's flash or RAM."""
+
+
 class PicoCompiler(Compiler):
     def __init__(self, compiler_params: CompilerParams, target_platform: PlatformID = PlatformID.PICO):
         if target_platform not in (PlatformID.PICO, PlatformID.PICO2):
@@ -129,7 +136,12 @@ class PicoCompiler(Compiler):
             self.setup()
 
     def is_setup(self) -> bool:
-        return docker.image.exists(self.image_name)
+        try:
+            labels = docker.image.inspect(self.image_name).config.labels or {}
+        except NoSuchImage:
+            return False
+        # Images built before resolver extraction have the same board tag.
+        return labels.get("org.elasticai.pico.resolver") == "1"
 
     def setup(self) -> None:
         docker.build(
@@ -138,11 +150,32 @@ class PicoCompiler(Compiler):
             file=self.path_to_dockerfile,
             build_args=self.build_args,
         )
+        self.__dict__.pop("resolver_methods", None)
+
+    @cached_property
+    def resolver_methods(self) -> dict[str, str]:
+        """Read the built-in registrations once from the selected board's image."""
+        mapping = docker.run(
+            self.image_name, ["cat", "/opt/tflm-resolver.json"], remove=True, networks=["none"]
+        )
+        return json.loads(mapping)
 
     def compile_code(self, source: Path) -> Path:
+        try:
+            self._build_firmware(source)
+        except DockerException as exc:
+            # Only linker memory errors can be specific to the model and measurement.
+            for line in (exc.stderr or "").splitlines():
+                if "overflowed by" in line or "will not fit in region" in line:
+                    raise FirmwareSizeError(line.strip()) from exc
+            raise
+        return self.output_dir / f"{source.stem}.uf2"
+
+    def _build_firmware(self, source: Path) -> None:
         docker.build(
             context_path=self.context_path,
             tags=f"pico-builder:{self.board}",
+            progress=False,  # Capture linker diagnostics in DockerException.stderr.
             output={"type": "local", "dest": str(self.output_dir)},
             file=self.context_path / "Dockerfile.picocross",
             build_args={
@@ -153,4 +186,3 @@ class PicoCompiler(Compiler):
                 "PATH_TO_SOURCE": str(source),
             },
         )
-        return self.output_dir / f"{source.stem}.uf2"

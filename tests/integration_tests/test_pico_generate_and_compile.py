@@ -10,8 +10,9 @@ from torch import nn
 from torch.utils.data import TensorDataset
 
 from elasticai.explorer import AccuracyMeasurement, Explorer
+from elasticai.explorer.hw_nas.search_space.architecture_components import SimpleLSTM
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
-from elasticai.explorer.platforms import PlatformID
+from elasticai.explorer.platforms import PlatformID, UnsupportedModelError
 from elasticai.explorer.platforms.deployment.compiler import (
     CompilerParams,
     PicoCompiler,
@@ -86,12 +87,28 @@ def test_custom_input_bypasses_dataset_inference(pico_explorer):
     np.testing.assert_allclose(converted(batch), model(batch).detach().numpy(), atol=1e-5)
 
 
-def test_tflite_to_resolver(pico_explorer):
+def test_read_builtin_operators(pico_explorer):
     dataset = TensorDataset(torch.randn(2, 5))
     pico_explorer.generate_for_hw_platform(SampleMLP(5), "model", DatasetSpecification(dataset))
-    resolver = pico_explorer.experiment_dir / "resolver_ops.h"
-    tflite_to_resolver.generate_resolver_h(pico_explorer.model_dir / "model.tflite", resolver)
-    assert "AddFullyConnected()" in resolver.read_text()
+    assert "FULLY_CONNECTED" in tflite_to_resolver.get_tflite_ops(
+        pico_explorer.model_dir / "model.tflite"
+    )
+
+
+@pytest.mark.parametrize("count", [10, 16])
+def test_pico_concatenation_input_limit(tmp_path, count):
+    class Concatenate(nn.Module):
+        def forward(self, *inputs):
+            return torch.cat(inputs, dim=1)
+
+    path = tmp_path / "concat.tflite"
+    inputs = tuple(torch.randn(1, 2) for _ in range(count))
+    LitertGenerator().generate(Concatenate(), path, inputs)
+    if count == 10:
+        assert "CONCATENATION" in tflite_to_resolver.get_tflite_ops(path)
+    else:
+        with pytest.raises(UnsupportedModelError, match="CONCATENATION.*16 inputs.*at most 10"):
+            tflite_to_resolver.generate_resolver_h(path, tmp_path / "resolver_ops.h", {})
 
 
 @pytest.fixture(params=[PlatformID.PICO, PlatformID.PICO2])
@@ -110,14 +127,73 @@ def assert_firmware_for_board(path, board):
     assert families.intersection(family.values()) == {family[board]}
 
 
+def test_pico_int8_classifier_predictions(pico_int8_classifier):
+    from ai_edge_litert.interpreter import Interpreter
+
+    path, dataset = pico_int8_classifier
+    interpreter = Interpreter(model_path=str(path))
+    interpreter.allocate_tensors()
+    (input_tensor,) = interpreter.get_input_details()
+    (output_tensor,) = interpreter.get_output_details()
+    scale, zero_point = input_tensor["quantization"]
+    assert scale > 0
+    predictions = []
+    for features, _ in dataset:
+        quantized = np.rint(features.numpy() / scale) + zero_point
+        interpreter.set_tensor(input_tensor["index"], quantized.clip(-128, 127).astype(np.int8)[None])
+        interpreter.invoke()
+        predictions.append(interpreter.get_tensor(output_tensor["index"]).argmax())
+    assert predictions == [0, 1, 0, 0]
+
+
+@pytest.mark.hardware
+@pytest.mark.parametrize("metric", [Metric.ACCURACY, Metric.LATENCY])
+def test_pico_int8_firmware(pico_build_context, pico_compiler, pico_int8_classifier, metric):
+    path, dataset = pico_int8_classifier
+    host = create_autospec(PicoHost, instance=True)
+    host.put_file.return_value = "{}"
+    manager = PicoHWManager(host, pico_compiler)
+    source = Path("code") / f"measure_{metric.name.lower()}"
+    manager.install_code_on_target(source, metric)
+    if metric == Metric.ACCURACY:
+        manager.setup_accuracy_measurement(AccuracyMeasurement(DatasetSpecification(dataset)))
+    manager.measure_metric(metric, path)
+
+    firmware = pico_build_context / "bin" / pico_compiler.board / f"{source.name}.uf2"
+    assert_firmware_for_board(firmware, pico_compiler.board)
+    host.put_file.assert_called_once_with(firmware, None)
+
+
+@pytest.mark.hardware
+def test_pico_resolver_compiles_mixed_precision_lstm(pico_compiler, pico_build_context):
+    model = nn.Sequential(
+        nn.Linear(2, 2),
+        SimpleLSTM(2, 2, 1, False, True, True, 0.0),
+        nn.Flatten(),
+        nn.Linear(8, 2),
+    )
+    path = pico_build_context / "code/data/model.tflite"
+    LitertGenerator().generate(model, path, torch.randn(1, 4, 2), quantization="int8_static")
+    methods = pico_compiler.resolver_methods
+    assert methods["UNIDIRECTIONAL_SEQUENCE_LSTM"] == "AddUnidirectionalSequenceLSTM"
+    source = Path("code/measure_latency")
+    resolver = pico_build_context / source / "resolver_ops.h"
+    tflite_to_resolver.generate_resolver_h(path, resolver, methods)
+    header = resolver.read_text()
+    assert "AddQuantize()" in header
+    assert "AddDequantize()" in header
+    assert "AddConv2D()" not in header
+    assert_firmware_for_board(pico_compiler.compile_code(source), pico_compiler.board)
+
+
 @pytest.mark.hardware
 def test_pico_docker_compile(pico_build_context, pico_compiler, mnist_test_dataset):
     export_dataset_for_pico(mnist_test_dataset, pico_build_context / "code/data")
     model_path = pico_build_context / "code/data/model.tflite"
     LitertGenerator().generate(SampleMLP(28 * 28), model_path, torch.zeros(1, 1, 28, 28))
-    tflite_to_resolver.generate_resolver_h(
-        model_path, pico_build_context / "code/measure_accuracy/resolver_ops.h"
-    )
+    resolver = pico_build_context / "code/measure_accuracy/resolver_ops.h"
+    tflite_to_resolver.generate_resolver_h(model_path, resolver, pico_compiler.resolver_methods)
+    assert "AddFullyConnected()" in resolver.read_text()
     executable = pico_compiler.compile_code(Path("code/measure_accuracy"))
     assert executable == pico_build_context / "bin" / pico_compiler.board / "measure_accuracy.uf2"
     assert_firmware_for_board(executable, pico_compiler.board)

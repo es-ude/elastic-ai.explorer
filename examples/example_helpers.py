@@ -1,6 +1,6 @@
+from collections import defaultdict
 from math import log10
 from pathlib import Path
-from typing import List
 
 from torch import nn, optim
 from torchvision.transforms import transforms
@@ -12,10 +12,11 @@ from elasticai.explorer.hw_nas.estimators import (
 )
 from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
-from elasticai.explorer.platforms import PlatformID
-from elasticai.explorer.platforms.deployment.compiler import RPICompiler
-from elasticai.explorer.platforms.deployment.device_communication import RPiHost
+from elasticai.explorer.platforms import PlatformID, UnsupportedModelError
+from elasticai.explorer.platforms.deployment.compiler import FirmwareSizeError, RPICompiler
+from elasticai.explorer.platforms.deployment.device_communication import RemoteCommandError, RPiHost
 from elasticai.explorer.platforms.deployment.hw_manager import Metric, RPiHWManager
+from elasticai.explorer.platforms.generator.generator import Quantization
 from elasticai.explorer.platforms.generator.RPIGenerator import RPiGenerator
 from elasticai.explorer.platforms.pico import create_pico_platform
 from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
@@ -79,19 +80,70 @@ def setup_mnist(path_to_test_data: Path, *, train: bool = True) -> DatasetSpecif
     )
 
 
+def _measure_variant(
+    explorer: Explorer,
+    model: nn.Module,
+    model_name: str,
+    dataset_spec: DatasetSpecification,
+    quantization: Quantization,
+    label: str,
+    metric_to_source: dict[Metric, Path],
+) -> dict[str, float | str]:
+    """Keep successful metrics even if another measurement cannot run."""
+    results: dict[str, float | str] = {}
+    prefix = f"{label} " if label else ""
+
+    def record_failure(stage: str, reason: str) -> None:
+        target = explorer.target_hw_platform
+        board = target.id if target else "target"
+        explorer.logger.warning("%s on %s failed during %s. %s", model_name, board, stage, reason)
+        results[f"{prefix}{stage} on device error"] = f"{board}: {reason}"
+
+    try:
+        explorer.generate_for_hw_platform(model, model_name, dataset_spec, quantization=quantization)
+    except (ValueError, RuntimeError) as exc:
+        record_failure("Export", str(exc))
+        return results
+
+    for metric in metric_to_source:
+        try:
+            result = explorer.run_measurement(metric, model_name)[metric.value]
+        except UnsupportedModelError as exc:
+            record_failure("Model", str(exc))
+            break
+        except (FirmwareSizeError, RemoteCommandError) as exc:
+            record_failure(metric.value, str(exc))
+            continue
+
+        if result.get("unit") == "Error":
+            record_failure(metric.value, result.get("message") or "Device reported an error")
+            continue
+
+        column = f"{prefix}{metric.value} on device"
+        if label:
+            column += f" ({result['unit']})"
+        results[column] = result["value"]
+
+    return results
+
+
 def measure_on_device(
     explorer: Explorer,
-    top_models: List,
+    top_models: list[nn.Module],
     metric_to_source: dict[Metric, Path],
     retrain_epochs: int,
     device: str,
     dataset_spec: DatasetSpecification,
     model_suffix: str = ".pt",
+    *,
+    model_variants: dict[str, Quantization] | None = None,
 ):
-
-    metrics_to_measurements = {"accuracy after retrain in %": []}
-    for metric, _ in metric_to_source.items():
-        metrics_to_measurements.update({metric.value + " on device": []})
+    """Retrain each selected model once, then export and measure all requested variants."""
+    variants = model_variants or {"": "full_precision"}
+    # Columns may first appear after a failed export. Keep the original model indices.
+    metrics_to_measurements: dict[str, list[float | str | None]] = defaultdict(
+        lambda: [None] * len(top_models)
+    )
 
     for i, model in enumerate(top_models):
         trainer = SupervisedTrainer(
@@ -104,13 +156,16 @@ def measure_on_device(
         trainer.configure_optimizer(optimizer=optim.Adam(model.parameters(), lr=1e-3))
         trainer.train(model, epochs=retrain_epochs)
         test_metrics, _ = trainer.test(model)
-        metrics_to_measurements["accuracy after retrain in %"].append(test_metrics.get("accuracy"))
-        model_name = "model_" + str(i) + model_suffix
-        explorer.generate_for_hw_platform(model, model_name, dataset_spec)
+        metrics_to_measurements["accuracy after retrain in %"][i] = 100 * test_metrics["accuracy"]
 
-        for metric in metric_to_source.keys():
-            measure = explorer.run_measurement(metric, model_name)
-            metrics_to_measurements[metric.value + " on device"].append(measure[metric.value]["value"])
+        for label, quantization in variants.items():
+            suffix = f"_{label.lower()}" if label else ""
+            model_name = f"model_{i}{suffix}{model_suffix}"
+            results = _measure_variant(
+                explorer, model, model_name, dataset_spec, quantization, label, metric_to_source
+            )
+            for column, value in results.items():
+                metrics_to_measurements[column][i] = value
 
     return build_search_space_measurements_file(
         metrics_to_measurements,
