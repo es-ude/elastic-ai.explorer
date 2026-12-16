@@ -74,17 +74,16 @@ class MNISTWrapper(RootedDataset):
         transform: Optional[Callable[..., Any]] = None,
         target_transform: Optional[Callable[..., Any]] = None,
         download: bool = True,
-        *args,
-        **kwargs,
+        *,
+        train: bool = True,
     ) -> None:
-        super().__init__(root, transform, target_transform, *args, **kwargs)
-
+        super().__init__(root, transform, target_transform)
         self.dataset = MNIST(
             root=self.root,
+            train=train,
             transform=self.transform,
             target_transform=self.target_transform,
             download=download,
-            **kwargs,
         )
 
     def __len__(self) -> int:

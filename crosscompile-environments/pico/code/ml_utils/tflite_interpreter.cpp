@@ -5,16 +5,9 @@
 #include <new>
 
 #include "tensorflow/lite/micro/system_setup.h"
-#include "output_functions.h"
 
 namespace
 {
-bool matchesFloatBuffer(const TfLiteTensor* tensor, size_t count)
-{
-    return tensor && tensor->type == kTfLiteFloat32 && tensor->data.f &&
-           tensor->bytes == count * sizeof(float);
-}
-
 bool fillSyntheticTensor(TfLiteTensor& input)
 {
     switch (input.type)
@@ -120,23 +113,4 @@ int TfLiteInterpreter::prepareSyntheticInputs()
 int TfLiteInterpreter::invoke()
 {
     return interpreter && interpreter->Invoke() == kTfLiteOk ? 0 : -1;
-}
-
-int TfLiteInterpreter::classify(const float* sample, size_t inputCount, float* scores, size_t classCount)
-{
-    auto* input = getInput(0);
-    const auto* output = getOutput(0);
-    if (!matchesFloatBuffer(input, inputCount) || !matchesFloatBuffer(output, classCount))
-    {
-        return -1;
-    }
-
-    std::copy_n(sample, inputCount, input->data.f);
-    if (invoke() != 0)
-    {
-        return -2;
-    }
-
-    std::copy_n(output->data.f, classCount, scores);
-    return argmax(scores, classCount);
 }

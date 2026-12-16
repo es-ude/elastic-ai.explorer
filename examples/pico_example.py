@@ -3,20 +3,18 @@ from pathlib import Path
 
 import torch
 from optuna.samplers import NSGAIISampler
-from torchvision.transforms import transforms
 
-from elasticai.explorer import get_path_to_pico_environment, get_path_to_project
+from elasticai.explorer import AccuracyMeasurement, get_path_to_pico_environment, get_path_to_project
 from elasticai.explorer.explorer import Explorer
 from elasticai.explorer.hw_nas.hw_nas import HWNASParameters
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams
 from elasticai.explorer.platforms.deployment.device_communication import SerialParams
 from elasticai.explorer.platforms.deployment.hw_manager import Metric
-from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
-from elasticai.explorer.utils.data_utils import setup_mnist_for_cpp
 from examples.example_helpers import (
     measure_on_device,
     setup_example_optimization_criteria,
     setup_knowledge_repository,
+    setup_mnist,
 )
 
 logging.config.fileConfig(get_path_to_project() / "logging.conf", disable_existing_loggers=False)
@@ -32,19 +30,13 @@ def search_generate_measure_for_pico(
     retrain_epochs: int = 4,
     max_search_trials: int = 2,
     top_n_models: int = 2,
+    accuracy_sample_count: int | None = None,
 ):
     explorer.choose_target_hw("pico", compiler_params, serial_params)
     explorer.generate_search_space(search_space)
 
-    transf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
     path_to_dataset = get_path_to_project() / Path("data/mnist")
-    root_dir_cpp_mnist = get_path_to_project() / Path("data/cpp-mnist")
-    setup_mnist_for_cpp(path_to_dataset, root_dir_cpp_mnist, transf)
-
-    dataset_spec = DatasetSpecification(
-        dataset=MNISTWrapper(root=path_to_dataset, transform=transf),
-        deployable_dataset_path=root_dir_cpp_mnist,
-    )
+    dataset_spec = setup_mnist(path_to_dataset)
     criteria = setup_example_optimization_criteria(dataset_spec, device)
 
     top_models = explorer.search(
@@ -57,7 +49,13 @@ def search_generate_measure_for_pico(
         Metric.ACCURACY: Path("code/measure_accuracy"),
         Metric.LATENCY: Path("code/measure_latency"),
     }
-    explorer.hw_setup_on_target(metric_to_source, dataset_spec)
+    explorer.hw_setup_on_target(metric_to_source)
+    explorer.setup_accuracy_measurement(
+        AccuracyMeasurement(
+            dataset=setup_mnist(path_to_dataset, train=False),
+            sample_count=accuracy_sample_count,
+        )
+    )
 
     df = measure_on_device(
         explorer,
@@ -73,12 +71,13 @@ def search_generate_measure_for_pico(
 
 if __name__ == "__main__":
     ### Hyperparameters
-    max_search_trials = 6
-    top_n_models = 4
-    retrain_epochs = 3
+    max_search_trials = 1
+    top_n_models = 1
+    retrain_epochs = 2
 
     serial_params = SerialParams(
-        device_path=Path("/media/<username>/RPI-RP2")
+        device_path= Path("/Volumes/RPI-RP2"),
+        serial_port="/dev/tty.usbmodem1101",
     )  # <-- Set the device path and rest only if necessary.
     compiler_params = CompilerParams(
         library_path=Path("./code"),
@@ -98,4 +97,5 @@ if __name__ == "__main__":
         retrain_epochs=retrain_epochs,
         max_search_trials=max_search_trials,
         top_n_models=top_n_models,
+        accuracy_sample_count=100,
     )

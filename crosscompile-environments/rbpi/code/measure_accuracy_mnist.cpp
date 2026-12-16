@@ -1,77 +1,71 @@
-#include <torch/script.h> // One-stop header.
 #include <torch/data.h>
+#include <torch/script.h>
 
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
 #include <iostream>
-#include <memory>
-#include <string>
+#include <stdexcept>
+#include <string_view>
 
-int main(int argc, const char *argv[])
+namespace
 {
-  if (argc != 2)
-  {
-    std::cerr << "usage: example-app <path-to-exported-script-module>\n";
-    return -1;
-  }
-
-  torch::jit::script::Module module;
-  std::string data_path = "data/mnist/MNIST/raw";
-  try
-  {
-    // Deserialize the ScriptModule from a file using torch::jit::load().
-    module = torch::jit::load(argv[1]);
-  }
-  catch (const c10::Error &e)
-  {
-    std::cerr << "error loading the model\n";
-    return -1;
-  }
-
-  torch::NoGradGuard no_grad;
-  module.eval();
-  auto test_dataset = torch::data::datasets::MNIST(
-                          data_path, torch::data::datasets::MNIST::Mode::kTest)
-                          .map(torch::data::transforms::Normalize<>(0.1307, 0.3081))
-                          .map(torch::data::transforms::Stack<>());
-
-  size_t batchsize = 64;
-  const size_t test_dataset_size = test_dataset.size().value();
-  auto test_loader =
-      torch::data::make_data_loader(std::move(test_dataset), batchsize);
-
-  double test_loss = 0;
-  int32_t correct = 0;
-
-  size_t counter = 0;
-  int batch_counter = 0;
-  int number_of_batches = 8;
-  size_t total_samples = 0;
-  for (const auto &batch : *test_loader)
-  {
-    auto data = batch.data.to("cpu"), targets = batch.target.to("cpu");
-    total_samples += targets.size(0);
-    std::vector<torch::jit::IValue> inputs;
-    inputs.push_back(data);
-
-    auto output = module.forward(inputs).toTensor();
-
-    // std::cout << output.slice(/*dim=*/1, /*start=*/0, /*end=*/5) << '\n';
-
-    test_loss += torch::nll_loss(
-                     output,
-                     targets,
-                     /*weight=*/{},
-                     torch::Reduction::Sum)
-                     .template item<float>();
-    auto pred = output.argmax(1);
-    correct += pred.eq(targets).sum().template item<int64_t>();
-    counter++;
-    if (batch_counter + 1 >= number_of_batches)
+size_t sampleCount(int argc, const char* argv[], size_t available)
+{
+    if (argc == 2)
     {
-      break;
+        return available;
     }
-    batch_counter++;
-  }
+    const std::string_view argument(argv[2]);
+    const auto end = argument.data() + argument.size();
+    size_t count = 0;
+    const auto result = std::from_chars(argument.data(), end, count);
+    if (result.ec != std::errc{} || result.ptr != end || count == 0)
+    {
+        throw std::invalid_argument("sample_count must be a positive integer");
+    }
+    return std::min(count, available);
+}
 
-  test_loss /= batchsize;
-  std::printf("{\"Accuracy\": { \"value\":  %.3f, \"unit\": \"percent\"}}", (static_cast<double>(correct) / total_samples) * 100.0);
+double measureAccuracy(torch::jit::Module& model, int argc, const char* argv[])
+{
+    auto dataset = torch::data::datasets::MNIST(
+                       "data/mnist/MNIST/raw", torch::data::datasets::MNIST::Mode::kTest)
+                       .map(torch::data::transforms::Normalize<>(0.1307, 0.3081))
+                       .map(torch::data::transforms::Stack<>());
+    const size_t count = sampleCount(argc, argv, dataset.size().value());
+    auto loader = torch::data::make_data_loader(
+        std::move(dataset), torch::data::samplers::SequentialSampler(count), 64);
+
+    size_t correct = 0;
+    for (const auto& batch : *loader)
+    {
+        auto predictions = model.forward({batch.data}).toTensor().argmax(1);
+        correct += predictions.eq(batch.target).sum().item<int64_t>();
+    }
+    return 100.0 * correct / count;
+}
+} // namespace
+
+int main(int argc, const char* argv[])
+{
+    if (argc != 2 && argc != 3)
+    {
+        std::cerr << "usage: measure_accuracy_mnist <model> [sample_count]\n";
+        return 1;
+    }
+
+    try
+    {
+        torch::NoGradGuard no_grad;
+        auto model = torch::jit::load(argv[1]);
+        model.eval();
+        const double accuracy = measureAccuracy(model, argc, argv);
+        std::printf("{\"Accuracy\": {\"value\": %.3f, \"unit\": \"percent\"}}\n", accuracy);
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

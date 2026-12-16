@@ -5,11 +5,7 @@
 #include "pico/bootrom.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
-#include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
-
-#include "model.h"
-#include "resolver_ops.h"
-#include "tflite_interpreter.h"
+#include "measurement.h"
 
 namespace
 {
@@ -26,29 +22,6 @@ void reportError(const char* message)
 void reportLatency(uint64_t averageUs)
 {
     printf("{\"Latency\":{\"value\":%llu,\"unit\":\"microseconds\"}}\n", averageUs);
-}
-
-TfLiteInterpreter* initializeLatencyInterpreter()
-{
-    static LatencyResolver resolver;
-    if (!registerOperators(resolver))
-    {
-        reportError("Operator registration failed");
-        return nullptr;
-    }
-
-    alignas(16) static uint8_t tensorArena[LATENCY_TENSOR_ARENA_BYTES];
-    static TfLiteInterpreter interpreter(model_tflite, resolver, sizeof(tensorArena), tensorArena);
-    const auto status = interpreter.initialize();
-    if (status == TfLiteInterpreter::Ready)
-    {
-        return &interpreter;
-    }
-
-    reportError(status == TfLiteInterpreter::UnsupportedSchema
-                    ? "Unsupported model schema"
-                    : "Tensor allocation failed");
-    return nullptr;
 }
 
 bool runInferences(TfLiteInterpreter& interpreter, int count)
@@ -75,7 +48,7 @@ std::optional<uint64_t> measureAverageLatencyUs(TfLiteInterpreter& interpreter)
 
 void runLatencyBenchmark()
 {
-    auto* interpreter = initializeLatencyInterpreter();
+    auto* interpreter = initializeInterpreter(reportError);
     if (!interpreter)
     {
         return;

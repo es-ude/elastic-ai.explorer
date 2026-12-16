@@ -5,7 +5,8 @@ endif()
 
 set(LATENCY_TENSOR_ARENA_BYTES 61440 CACHE STRING "Pico latency tensor arena size in bytes")
 add_executable(measure_latency main.cpp)
-target_compile_definitions(measure_latency PRIVATE LATENCY_TENSOR_ARENA_BYTES=${LATENCY_TENSOR_ARENA_BYTES})
+target_include_directories(measure_latency PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(measure_latency PRIVATE TENSOR_ARENA_BYTES=${LATENCY_TENSOR_ARENA_BYTES})
 target_link_libraries(measure_latency data ml_utils pico_stdlib pico-tflmicro)
 
 pico_enable_stdio_usb(measure_latency 1)

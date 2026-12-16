@@ -24,17 +24,9 @@ public:
     int prepareSyntheticInputs();
     int invoke();
 
-    // Keep the accuracy caller's array sizes when forwarding to the classifier.
-    template <size_t inputCount, size_t classCount>
-    int runInference(const float (&sample)[inputCount], float (&scores)[classCount])
-    {
-        return classify(sample, inputCount, scores, classCount);
-    }
-
 private:
     bool ensureTensorArena();
     bool createInterpreter(const tflite::Model* model);
-    int classify(const float* sample, size_t inputCount, float* scores, size_t classCount);
 
     const uint8_t* modelBuffer;
     tflite::MicroOpResolver& resolver;

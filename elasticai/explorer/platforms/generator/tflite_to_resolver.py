@@ -62,32 +62,12 @@ def get_tflite_ops(model_path):
     return op_codes
 
 
-def generate_resolver_h(tflite_file, output_file):
-    ops = get_tflite_ops(tflite_file)
-    print(f"Detected ops in model: {ops}")
-
-    resolver_calls = []
-    for op in ops:
-        if op in OP_TO_RESOLVER:
-            resolver_calls.append(f"    resolver->{OP_TO_RESOLVER[op]}();")
-        else:
-            resolver_calls.append(f"    // Add mapping for {op}")
-
-    with open(output_file, "w") as f:
-        f.write("// Auto-generated resolver ops\n")
-        f.write("// Generated from: {}\n".format(Path(tflite_file).name))
-        f.write("\n".join(resolver_calls))
-        f.write("\n")
-
-    print(f"Generated {output_file} with {len(resolver_calls)} entries.")
-
-
-def generate_latency_resolver_h(tflite_file: Path, output_file: Path) -> None:
-    """Size the Pico latency resolver for the distinct registrations in this model."""
+def generate_resolver_h(tflite_file: Path, output_file: Path) -> None:
+    """Size the Pico resolver for the distinct registrations in this model."""
     registrations = []
     for op in get_tflite_ops(tflite_file):
         if op not in OP_TO_RESOLVER:
-            raise ValueError(f"No Pico latency resolver mapping for operator {op}")
+            raise ValueError(f"No Pico resolver mapping for operator {op}")
         method = OP_TO_RESOLVER[op]
         if method not in registrations:
             registrations.append(method)
@@ -96,8 +76,8 @@ def generate_latency_resolver_h(tflite_file: Path, output_file: Path) -> None:
     capacity = max(1, len(registrations))
     with output_file.open("w") as header:
         header.write("#pragma once\n")
-        header.write(f"using LatencyResolver = tflite::MicroMutableOpResolver<{capacity}>;\n\n")
-        header.write("inline bool registerOperators(LatencyResolver& resolver)\n{\n")
+        header.write(f"using ModelResolver = tflite::MicroMutableOpResolver<{capacity}>;\n\n")
+        header.write("inline bool registerOperators(ModelResolver& resolver)\n{\n")
         for method in registrations:
             header.write(f"    if (resolver.{method}() != kTfLiteOk) return false;\n")
         header.write("    return true;\n}\n")

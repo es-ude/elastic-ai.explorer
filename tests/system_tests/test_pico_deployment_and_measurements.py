@@ -4,10 +4,8 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from torchvision import transforms
 
-from elasticai.explorer import get_path_to_project
-from elasticai.explorer.explorer import Explorer
+from elasticai.explorer import AccuracyMeasurement, Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.compiler import (
@@ -24,13 +22,12 @@ from elasticai.explorer.platforms.deployment.hw_manager import (
 )
 from elasticai.explorer.platforms.generator.litert_generator import LitertGenerator
 from elasticai.explorer.training import data
-from elasticai.explorer.utils.data_utils import setup_mnist_for_cpp
 
 MODEL_NAME = "ts_model_0.tflite"
 
 
 @pytest.fixture(scope="class")
-def pico_explorer(tmp_path_factory, pico_build_context):
+def pico_explorer(tmp_path_factory, pico_build_context, mnist_test_dataset):
     with open("./tests/system_tests/example_system_test_settings.toml", "rb") as f:
         config = tomllib.load(f)
     serial_params = SerialParams(config["PICO_DEVICE_PATH"])
@@ -64,21 +61,10 @@ def pico_explorer(tmp_path_factory, pico_build_context):
         Metric.ACCURACY: Path("code/measure_accuracy"),  # test relative path
         Metric.LATENCY: (pico_build_context / "code/measure_latency"),  # test absolute path
     }
-    transf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
-    path_to_dataset = get_path_to_project() / "data/mnist"
-    path_to_deployable_dataset = explorer.experiment_dir / "cpp-mnist"
-
-    setup_mnist_for_cpp(
-        root_dir_mnist=path_to_dataset,
-        root_dir_cpp_mnist=path_to_deployable_dataset,
-        transf=transf,
+    explorer.hw_setup_on_target(metric_to_source)
+    explorer.setup_accuracy_measurement(
+        AccuracyMeasurement(dataset=data.DatasetSpecification(mnist_test_dataset), sample_count=256)
     )
-
-    dataset_spec = data.DatasetSpecification(
-        dataset=data.MNISTWrapper(root=path_to_dataset, transform=transf),
-        deployable_dataset_path=path_to_deployable_dataset,
-    )
-    explorer.hw_setup_on_target(metric_to_source, dataset_spec)
 
     return explorer
 

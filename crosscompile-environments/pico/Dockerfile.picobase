@@ -21,28 +21,6 @@ RUN apt-get update && apt-get install -y \
 
 COPY ${CROSS_COMPILER_PATH} /code
 
-RUN cat <<'EOF' > /code/data/model.cpp
-#include <model.h>
-const unsigned char model_tflite[] = {1};
-const unsigned int model_tflite_len = 1;
-EOF
-
-RUN cat <<'EOF' > /code/data/mnist_features.h
-#ifndef MNIST_FEATURES_H
-#define MNIST_TEST_FEATURES_H
-const float mnist_images[1][1] = {
-    {1.0f},
-};
-#endif
-EOF
-
-RUN cat <<'EOF' > /code/data/mnist_labels.h
-#ifndef MNIST_LABELS_H
-#define MNIST_LABELS_H
-const int mnist_labels[1] = {7};
-#endif // MNIST_LABELS_H
-EOF
-
 RUN mkdir -p $PICO_SDK_PATH
 RUN mkdir -p $TFLITE_PATH
 
@@ -55,4 +33,4 @@ RUN git clone -b main https://github.com/raspberrypi/pico-tflmicro.git $TFLITE_P
 RUN mkdir -p /code/build && mkdir -p $BIN_DIR
 WORKDIR /code/build
 RUN cmake -DPICO_SDK_PATH=$PICO_SDK_PATH ..
-RUN make -j$(nproc)
+RUN make -j$(nproc) pico-tflmicro

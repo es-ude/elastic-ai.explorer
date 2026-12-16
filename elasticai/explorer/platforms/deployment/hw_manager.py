@@ -1,11 +1,13 @@
 import json
 import logging
-import os
+import math
 import shutil
 import tarfile
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from elasticai.explorer import get_path_to_pico_environment, get_path_to_rbpi_environment
 from elasticai.explorer.platforms.deployment.compiler import Compiler, RPICompiler
@@ -16,6 +18,7 @@ from elasticai.explorer.platforms.deployment.device_communication import (
 )
 from elasticai.explorer.platforms.deployment.libtorch_installer import install_libtorch
 from elasticai.explorer.platforms.generator import tflite_to_resolver
+from elasticai.explorer.platforms.generator.pico_dataset import export_dataset_for_pico
 from elasticai.explorer.training.data import DatasetSpecification, RootedDataset
 
 RBPI_CROSSCOMPILE_DIR = get_path_to_rbpi_environment()
@@ -25,6 +28,23 @@ PICO_CROSSCOMPILE_DIR = get_path_to_pico_environment()
 class Metric(Enum):
     LATENCY = "Latency"
     ACCURACY = "Accuracy"
+
+
+@dataclass(frozen=True)
+class AccuracyMeasurement:
+    """Evaluate up to sample_count labelled examples, using the target default if omitted."""
+
+    dataset: DatasetSpecification
+    sample_count: int | None = None
+    binary_threshold: float = 0.5
+
+    def __post_init__(self):
+        if self.sample_count is not None and (
+            type(self.sample_count) is not int or self.sample_count <= 0
+        ):
+            raise ValueError("sample_count must be a positive integer.")
+        if not math.isfinite(self.binary_threshold):
+            raise ValueError("binary_threshold must be finite.")
 
 
 class HWManager(ABC):
@@ -44,6 +64,12 @@ class HWManager(ABC):
     def install_dataset_on_target(self, dataset_spec: DatasetSpecification):
         pass
 
+    def setup_accuracy_measurement(self, measurement: AccuracyMeasurement) -> None:
+        """Support existing managers that only implement dataset installation."""
+        if measurement.sample_count is not None or measurement.binary_threshold != 0.5:
+            raise ValueError("This target does not support custom accuracy settings.")
+        self.install_dataset_on_target(measurement.dataset)
+
     @abstractmethod
     def deploy_model(self, path_to_model: Path):
         pass
@@ -59,6 +85,7 @@ class RPiHWManager(HWManager):
         self.logger = logging.getLogger("explorer.platforms.deployment.manager.RPIHWManager")
         self.logger.info("Initializing PI Hardware Manager...")
         super().__init__(target, compiler)
+        self._accuracy_sample_count: int | None = None
 
     def _pi_has_libtorch(self) -> bool:
         try:
@@ -75,9 +102,7 @@ class RPiHWManager(HWManager):
             return
 
         install_libtorch(
-            platform=self.compiler.target_platform,
-            install_locally=False,
-            pi_host=self.target
+            platform=self.compiler.target_platform, install_locally=False, pi_host=self.target
         )
 
     def install_code_on_target(self, source: Path, metric: Metric):
@@ -91,6 +116,15 @@ class RPiHWManager(HWManager):
         self.target.put_file(path_to_executable, ".")
 
     def install_dataset_on_target(self, dataset_spec: DatasetSpecification):
+        self.setup_accuracy_measurement(AccuracyMeasurement(dataset_spec))
+
+    def setup_accuracy_measurement(self, measurement: AccuracyMeasurement) -> None:
+        if measurement.binary_threshold != 0.5:
+            raise ValueError("The Raspberry Pi MNIST program only supports multiclass scores.")
+        self._upload_dataset(measurement.dataset)
+        self._accuracy_sample_count = measurement.sample_count
+
+    def _upload_dataset(self, dataset_spec: DatasetSpecification) -> None:
         if dataset_spec.deployable_dataset_path:
             dataset_dir = dataset_spec.deployable_dataset_path
         elif isinstance(dataset_spec.dataset, RootedDataset):
@@ -102,29 +136,23 @@ class RPiHWManager(HWManager):
             self.logger.error(error)
             raise error
 
-        archive_name = dataset_dir.with_suffix(".tar.gz")
-        with tarfile.open(archive_name, "w:gz") as tar:
-            tar.add(dataset_dir, arcname=dataset_dir.name)
-        self.target.put_file(archive_name, ".")
+        with TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "evaluation.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(dataset_dir, arcname=dataset_dir.name)
+            self.target.put_file(archive, ".")
         self.target.run_command("mkdir -p data")
-        self.target.run_command(f"tar -xzf {archive_name.name} -C data")
+        self.target.run_command("tar -xzf evaluation.tar.gz -C data")
 
     def measure_metric(self, metric: Metric, path_to_model: Path) -> dict:
         source = self._metric_to_source.get(metric)
         if not source:
             raise Exception(f"No source code registered for Metric: {metric}")
-        _, tail = os.path.split(path_to_model)
         self.logger.info("Measure {} of model on device.".format(metric))
-        cmd = None
-
-        match metric:
-            case metric.ACCURACY:
-                cmd = self.build_command(source.stem, [tail])
-                print("acc")
-            case metric.LATENCY:
-                cmd = self.build_command(source.stem, [tail])
-                print("lat")
-
+        arguments = [path_to_model.name]
+        if metric == Metric.ACCURACY and self._accuracy_sample_count is not None:
+            arguments.append(str(self._accuracy_sample_count))
+        cmd = self.build_command(source.stem, arguments)
         measurement = self.target.run_command(cmd)
         measurement = self._parse_measurement(measurement)
 
@@ -166,35 +194,61 @@ class PicoHWManager(HWManager):
         self.logger.info("Initializing Pico Hardware Manager...")
         super().__init__(target, compiler)
 
+        self.build_context = getattr(compiler, "context_path", PICO_CROSSCOMPILE_DIR)
+        self._accuracy: AccuracyMeasurement | None = None
+        self._dataset_ready = False
+
     def install_code_on_target(self, source: Path, metric: Metric):
-        if source.is_relative_to(PICO_CROSSCOMPILE_DIR):
-            relative_path = Path("/" + str(source.relative_to(PICO_CROSSCOMPILE_DIR)))
-        else:
-            relative_path = Path("/" + str(source))
-        self._register_metric_to_source(metric, relative_path)
+        if source.is_absolute():
+            source = source.relative_to(self.build_context)
+        self._register_metric_to_source(metric, source)
 
     def install_dataset_on_target(self, dataset_spec: DatasetSpecification):
-        target_dir = PICO_CROSSCOMPILE_DIR / "code/data"
-        if not dataset_spec.deployable_dataset_path:
-            raise ValueError(
-                "For deployment on Pico the DatasetSpecification must have deployable_dataset_path set."
+        self.setup_accuracy_measurement(AccuracyMeasurement(dataset_spec))
+
+    def setup_accuracy_measurement(self, measurement: AccuracyMeasurement) -> None:
+        if measurement.dataset.deployable_dataset_path is not None and (
+            measurement.sample_count is not None or measurement.binary_threshold != 0.5
+        ):
+            raise ValueError("A pre-exported dataset.h already defines its sample count and threshold.")
+        self._accuracy = measurement
+        self._dataset_ready = False
+
+    def _prepare_accuracy_dataset(self) -> None:
+        if self._dataset_ready:
+            return
+        measurement = self._accuracy
+        if measurement is None:
+            raise ValueError("Call setup_accuracy_measurement() with a labelled evaluation dataset.")
+
+        spec = measurement.dataset
+        target_dir = self.build_context / "code/data"
+        if spec.deployable_dataset_path is None:
+            export_dataset_for_pico(
+                spec.dataset,
+                target_dir,
+                sample_count=measurement.sample_count,
+                binary_threshold=measurement.binary_threshold,
             )
-        for file in dataset_spec.deployable_dataset_path.iterdir():
-            if file.is_file():
-                shutil.copyfile(file, target_dir / file.name)
+        else:
+            header = spec.deployable_dataset_path / "dataset.h"
+            if not header.is_file():
+                raise ValueError("Expected dataset.h in deployable_dataset_path for Pico accuracy.")
+            destination = target_dir / header.name
+            if header.resolve() != destination.resolve():
+                shutil.copyfile(header, destination)
+        self._dataset_ready = True
 
     def measure_metric(self, metric: Metric, path_to_model: Path) -> dict:
-
-        self.deploy_model(path_to_model)
         source = self._metric_to_source.get(metric)
         if not source:
-            self.logger.error(f"No source code registered for Metric: {metric}")
-            exit(-1)
-        path_to_resolver = Path(str(PICO_CROSSCOMPILE_DIR) + f"{source}/resolver_ops.h")
-        if metric == Metric.LATENCY:
-            tflite_to_resolver.generate_latency_resolver_h(path_to_model, path_to_resolver)
-        else:
-            tflite_to_resolver.generate_resolver_h(path_to_model, path_to_resolver)
+            raise ValueError(f"No source code registered for metric {metric.value}")
+        if metric == Metric.ACCURACY:
+            self._prepare_accuracy_dataset()
+
+        self.deploy_model(path_to_model)
+        path_to_resolver = self.build_context / source / "resolver_ops.h"
+        tflite_to_resolver.generate_resolver_h(path_to_model, path_to_resolver)
 
         path_to_executable = self.compiler.compile_code(source)
         self.measurements = self.target.put_file(path_to_executable, None)
@@ -209,7 +263,7 @@ class PicoHWManager(HWManager):
     def deploy_model(self, path_to_model: Path):
         shutil.copyfile(
             path_to_model.parent / (path_to_model.stem + ".cpp"),
-            PICO_CROSSCOMPILE_DIR / "code/data/model.cpp",
+            self.build_context / "code/data/model.cpp",
         )
 
     def _parse_measurement(self, result: str) -> dict:

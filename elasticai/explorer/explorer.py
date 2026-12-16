@@ -21,6 +21,7 @@ from elasticai.explorer.platforms.deployment.device_communication import (
     SSHParams,
 )
 from elasticai.explorer.platforms.deployment.hw_manager import (
+    AccuracyMeasurement,
     HWManager,
     Metric,
 )
@@ -184,33 +185,25 @@ class Explorer:
             self.target_hw_platform,
         )
 
-    def hw_setup_on_target(
-        self, measurement_source_path_by_metric: dict[Metric, Path], data_spec: data.DatasetSpecification
-    ):
-        """
-        Args:
-            measurement_source_path_by_metric:
-                Dictionary of source code paths of the programs used for taking
-                measurements, keyed by the corresponding measured metric.
-                For example: measurement_source_path_by_metric = {Metric.ACCURACY: Path("/path/to/measure_accuracy.cpp")}
-            data_spec:
-                Specification of the dataset to install on the target device
-                for on-device measurements.
+    def hw_setup_on_target(self, measurement_source_path_by_metric: dict[Metric, Path]) -> None:
+        """Register the measurement program for each metric on the selected device.
 
+        Use setup_accuracy_measurement() to supply the evaluation dataset for accuracy.
         """
         self.logger.info("Setup Hardware target for experiments.")
 
-        if not self.hw_manager:
-            self.logger.error(
-                "HwManager is not initialized! First run choose_target_hw(deploy_cfg) before hw_setup_on_target()."
-            )
-            exit(-1)
-
-        self.hw_manager.install_dataset_on_target(data_spec)
+        if self.hw_manager is None:
+            raise RuntimeError("Call choose_target_hw() before hw_setup_on_target().")
 
         for metric, source in measurement_source_path_by_metric.items():
             self.logger.info(f"Installing program for {metric.name}: {source}")
             self.hw_manager.install_code_on_target(source, metric)
+
+    def setup_accuracy_measurement(self, measurement: AccuracyMeasurement) -> None:
+        """Configure the evaluation dataset and classification settings on the selected device."""
+        if self.hw_manager is None:
+            raise RuntimeError("Call choose_target_hw() before setup_accuracy_measurement().")
+        self.hw_manager.setup_accuracy_measurement(measurement)
 
     def run_measurement(self, metric: Metric, model_name: str) -> dict:
         model_path = self._model_dir / model_name
@@ -220,7 +213,7 @@ class Explorer:
             self.logger.info(measurement)
         else:
             self.logger.error(
-                "HwManager is not initialized! First run choose_target_hw(deploy_cfg) and hw_setup_on_target(path_to_testdata), before run_measurement()."
+                "Call choose_target_hw() and hw_setup_on_target(sources) before run_measurement()."
             )
             exit(-1)
         return measurement

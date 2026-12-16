@@ -1,9 +1,8 @@
 import logging
 from abc import ABC, abstractmethod
 from logging import Logger
-from numbers import Number
+from math import prod
 from pathlib import Path
-from typing import Any
 
 import torch
 from fvcore.nn import FlopCountAnalysis, parameter_count
@@ -15,39 +14,35 @@ from elasticai.explorer.platforms.generator.generator import Generator
 from elasticai.explorer.training.trainer import Trainer
 
 
-def lstm_flop_jit(inputs: list[Any], outputs: list[Any]) -> Number:
-    def shape_of(x: Any) -> list[int]:
-        shape = get_shape(x)
-        if shape is None:
-            raise ValueError(f"{x!r} has no known shape")
-        return shape
+def _tensor_shape(value: torch.Value) -> list[int]:
+    shape = get_shape(value)
+    if shape is None:
+        raise ValueError(f"{value!r} has no known shape")
+    return shape
 
-    num_timesteps, batch_size, feature_width = shape_of(inputs[0])
-    *_, proj_size = shape_of(outputs[1])
-    *_, hidden_size = shape_of(outputs[2])
 
-    def get_values(vals: list[Any]) -> list[Any]:
-        values = [v.toIValue() for v in vals]
-        if any(v is None for v in values):
-            raise ValueError("Could not determine all values")
-        return values
+def lstm_flop_jit(inputs: list[torch.Value], outputs: list[torch.Value]) -> int:
+    """Estimate LSTM work from traced shapes, counting a multiply and add separately."""
+    *sequence_axes, input_width = _tensor_shape(inputs[0])
+    output, hidden, cell = outputs
+    output_width = _tensor_shape(output)[-1]
+    layer_directions, _, recurrent_width = _tensor_shape(hidden)
+    hidden_size = _tensor_shape(cell)[-1]
 
-    *_, _, num_layers, _, _, bidirectional, batch_first = get_values(inputs)
-    num_directions = 2 if bidirectional else 1
-    sigmoid_flops = 1
-    tanh_flops = 1
-    gate_flops = 2 * (feature_width * hidden_size + hidden_size * hidden_size)
-    all_gate_flops = 4 * gate_flops
-    hadamard = 3 * hidden_size
-    activations = 3 * sigmoid_flops * hidden_size + 2 * tanh_flops * hidden_size
-    flops = (
-        num_timesteps
-        * num_directions
-        * num_layers
-        * batch_size
-        * (all_gate_flops + hadamard + activations)
-    )
-    return flops
+    # The output concatenates directions. The state stacks them for each layer.
+    directions = output_width // recurrent_width
+    layers = layer_directions // directions
+    projection = 2 * hidden_size * recurrent_width if recurrent_width != hidden_size else 0
+    elementwise = (3 + 5) * hidden_size  # Three products and five activations per cell.
+
+    per_position = 0
+    for _ in range(layers):
+        gates = 4 * 2 * hidden_size * (input_width + recurrent_width)
+        per_position += directions * (gates + elementwise + projection)
+        input_width = output_width
+
+    # Batch and time contribute equally regardless of batch_first.
+    return prod(sequence_axes) * per_position
 
 
 class Estimator(ABC):

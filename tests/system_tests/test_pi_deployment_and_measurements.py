@@ -4,10 +4,8 @@ from pathlib import Path
 
 import pytest
 import torch
-from torchvision.transforms import transforms
 
-from elasticai.explorer import get_path_to_project, get_path_to_rbpi_environment
-from elasticai.explorer.explorer import Explorer
+from elasticai.explorer import AccuracyMeasurement, Explorer, get_path_to_rbpi_environment
 from elasticai.explorer.hw_nas.estimators import LatencyEstimator
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms import PlatformID
@@ -28,7 +26,7 @@ MODEL_NAME = "ts_model_0.pt"
 
 
 @pytest.fixture(scope="class")
-def pi_explorer(tmp_path_factory):
+def pi_explorer(tmp_path_factory, mnist_test_dataset):
     with open("./tests/system_tests/example_system_test_settings.toml", "rb") as f:
         config = tomllib.load(f)
 
@@ -55,20 +53,15 @@ def pi_explorer(tmp_path_factory):
     explorer.choose_target_hw(
         PlatformID.RPI5, communication_params=ssh_params, compiler_params=compiler_params
     )
-    transf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
-    path_to_dataset = get_path_to_project() / "data/mnist"
-    dataset = data.MNISTWrapper(path_to_dataset, transform=transf)
-    # RPiHWManager creates the deployment archive beside the dataset directory.
-    staged_dataset = shutil.copytree(path_to_dataset, explorer.experiment_dir / "mnist")
     metric_to_source = {
         Metric.ACCURACY: Path("code/measure_accuracy_mnist.cpp"),  # test relative path
         Metric.LATENCY: (
             get_path_to_rbpi_environment() / Path("code/measure_latency.cpp")
         ),  # test absolute path
     }
-    explorer.hw_setup_on_target(
-        metric_to_source,
-        data.DatasetSpecification(dataset=dataset, deployable_dataset_path=staged_dataset),
+    explorer.hw_setup_on_target(metric_to_source)
+    explorer.setup_accuracy_measurement(
+        AccuracyMeasurement(dataset=data.DatasetSpecification(mnist_test_dataset), sample_count=65)
     )
 
     return explorer
@@ -77,10 +70,10 @@ def pi_explorer(tmp_path_factory):
 class TestDeploymentAndMeasurement:
     @pytest.mark.hardware
     def test_pi_accuracy_measurement(self, pi_explorer):
-        assert (
-            type(pi_explorer.run_measurement(Metric.ACCURACY, model_name=MODEL_NAME)["Accuracy"]["value"])
-            == float
-        )
+        accuracy = pi_explorer.run_measurement(Metric.ACCURACY, model_name=MODEL_NAME)["Accuracy"]
+        # The reference model gets 9 of the first 65 examples right, including a partial batch.
+        assert accuracy["unit"] == "percent"
+        assert accuracy["value"] == pytest.approx(100 * 9 / 65, abs=0.001)
 
     @pytest.mark.hardware
     def test_pi_latency_measurement(self, pi_explorer):

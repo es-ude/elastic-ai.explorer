@@ -7,10 +7,8 @@ import pytest
 import torch
 from torch import nn
 from torch.utils.data import TensorDataset
-from torchvision import transforms
 
-from elasticai.explorer import get_path_to_project
-from elasticai.explorer.explorer import Explorer
+from elasticai.explorer import AccuracyMeasurement, Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams, PicoCompiler
@@ -18,8 +16,8 @@ from elasticai.explorer.platforms.deployment.device_communication import PicoHos
 from elasticai.explorer.platforms.deployment.hw_manager import Metric, PicoHWManager
 from elasticai.explorer.platforms.generator import tflite_to_resolver
 from elasticai.explorer.platforms.generator.litert_generator import LitertGenerator
+from elasticai.explorer.platforms.generator.pico_dataset import export_dataset_for_pico
 from elasticai.explorer.training.data import BaseDataset, DatasetSpecification
-from elasticai.explorer.utils.data_utils import setup_mnist_for_cpp
 from tests.integration_tests.samples.sample_MLP import SampleMLP
 
 pytestmark = pytest.mark.skipif(find_spec("litert_torch") is None, reason="Install the pico group")
@@ -91,40 +89,9 @@ def test_tflite_to_resolver(pico_explorer):
     assert "AddFullyConnected()" in resolver.read_text()
 
 
-@pytest.mark.hardware
-def test_pico_docker_compile(pico_build_context):
-    params = CompilerParams(
-        library_path=Path("./code"),
-        image_name="picobase",
-        build_context=pico_build_context,
-        path_to_dockerfile=pico_build_context / "Dockerfile.picobase",
-    )
-    setup_mnist_for_cpp(
-        root_dir_mnist=get_path_to_project() / "data/mnist",
-        root_dir_cpp_mnist=pico_build_context / "code/data",
-        transf=transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))]),
-    )
-    # Compile a real export in place of the base image's placeholder model.
-    model_path = pico_build_context / "code/data/model.tflite"
-    LitertGenerator().generate(SampleMLP(28 * 28), model_path, torch.zeros(1, 1, 28, 28))
-    tflite_to_resolver.generate_resolver_h(
-        model_path, pico_build_context / "code/measure_accuracy/resolver_ops.h"
-    )
-    compiler = PicoCompiler(compiler_params=params)
-    executable = compiler.compile_code(Path("code/measure_accuracy"))
-    assert executable == pico_build_context / "bin" / "measure_accuracy.uf2"
-    assert executable.is_file()
-
-
-@pytest.mark.hardware
-def test_pico_latency_compiles_without_dataset(pico_build_context, tmp_path):
-    class RegressionModel(nn.Module):
-        def forward(self, features, offset):
-            return features.mean(dim=1, keepdim=True) + offset
-
-    model_path = tmp_path / "regression.tflite"
-    LitertGenerator().generate(RegressionModel(), model_path, (torch.ones(1, 12), torch.ones(1, 1)))
-    compiler = PicoCompiler(
+@pytest.fixture
+def pico_compiler(pico_build_context):
+    return PicoCompiler(
         CompilerParams(
             library_path=Path("code"),
             image_name="picobase",
@@ -132,12 +99,63 @@ def test_pico_latency_compiles_without_dataset(pico_build_context, tmp_path):
             path_to_dockerfile=pico_build_context / "Dockerfile.picobase",
         )
     )
+
+
+@pytest.mark.hardware
+def test_pico_docker_compile(pico_build_context, pico_compiler, mnist_test_dataset):
+    export_dataset_for_pico(mnist_test_dataset, pico_build_context / "code/data")
+    model_path = pico_build_context / "code/data/model.tflite"
+    LitertGenerator().generate(SampleMLP(28 * 28), model_path, torch.zeros(1, 1, 28, 28))
+    tflite_to_resolver.generate_resolver_h(
+        model_path, pico_build_context / "code/measure_accuracy/resolver_ops.h"
+    )
+    executable = pico_compiler.compile_code(Path("code/measure_accuracy"))
+    assert executable == pico_build_context / "bin" / "measure_accuracy.uf2"
+    assert executable.is_file()
+
+
+@pytest.mark.hardware
+def test_pico_latency_compiles_without_dataset(pico_build_context, pico_compiler, tmp_path):
+    class RegressionModel(nn.Module):
+        def forward(self, features, offset):
+            return features.mean(dim=1, keepdim=True) + offset
+
+    model_path = tmp_path / "regression.tflite"
+    LitertGenerator().generate(RegressionModel(), model_path, (torch.ones(1, 12), torch.ones(1, 1)))
     host = create_autospec(PicoHost, instance=True)
     host.put_file.return_value = '{"Latency":{"value":42,"unit":"microseconds"}}'
-    manager = PicoHWManager(host, compiler)
+    manager = PicoHWManager(host, pico_compiler)
     manager.install_code_on_target(Path("code/measure_latency"), Metric.LATENCY)
     manager.measure_metric(Metric.LATENCY, model_path)
 
     executable = pico_build_context / "bin/measure_latency.uf2"
+    assert executable.stat().st_size > 0
+    host.put_file.assert_called_once_with(executable, None)
+
+
+@pytest.mark.hardware
+@pytest.mark.parametrize("shape, outputs", [((2, 8), 3), ((5,), 1)], ids=["sensor", "tabular"])
+def test_pico_accuracy_compiles_with_custom_dataset(
+    pico_build_context, pico_compiler, tmp_path, shape, outputs
+):
+    features = torch.randn(4, *shape)
+    dataset = TensorDataset(features, torch.tensor([0, 1, 0, 1]))
+    model = nn.Sequential(nn.Flatten(), nn.Linear(features[0].numel(), outputs))
+    if outputs == 1:
+        model.append(nn.Sigmoid())
+    model_path = tmp_path / "classification.tflite"
+    LitertGenerator().generate(model, model_path, features[:1])
+
+    host = create_autospec(PicoHost, instance=True)
+    host.put_file.return_value = '{"Accuracy":{"value":75.0,"unit":"percent"}}'
+    manager = PicoHWManager(host, pico_compiler)
+    manager.setup_accuracy_measurement(AccuracyMeasurement(DatasetSpecification(dataset), sample_count=3))
+    manager.install_code_on_target(pico_build_context / "code/measure_accuracy", Metric.ACCURACY)
+    manager.measure_metric(Metric.ACCURACY, model_path)
+
+    header = (pico_build_context / "code/data/dataset.h").read_text()
+    assert "sampleCount = 3;" in header
+    assert f"featureCount = {features[0].numel()};" in header
+    executable = pico_build_context / "bin/measure_accuracy.uf2"
     assert executable.stat().st_size > 0
     host.put_file.assert_called_once_with(executable, None)

@@ -1,22 +1,13 @@
-add_executable(measure_accuracy)
+# The base image has no model-specific operator resolver yet.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resolver_ops.h")
+    return()
+endif()
 
-file(GLOB_RECURSE SRC 
-    ${CMAKE_CURRENT_LIST_DIR}/*.c
-    ${CMAKE_CURRENT_LIST_DIR}/*.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/*.h
-    ${CMAKE_CURRENT_LIST_DIR}/*.hpp
-)
-target_sources(measure_accuracy PRIVATE ${SRC})
-target_include_directories(measure_accuracy PRIVATE ${CMAKE_CURRENT_LIST_DIR})
-target_link_libraries(measure_accuracy
-    hardware_setup
-    sensor_lib
-    led_lib
-    ml_utils
-    data
-    pico_stdlib
-    pico-tflmicro
-)
+set(ACCURACY_TENSOR_ARENA_BYTES 102400 CACHE STRING "Pico accuracy tensor arena size in bytes")
+add_executable(measure_accuracy main.cpp)
+target_include_directories(measure_accuracy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(measure_accuracy PRIVATE TENSOR_ARENA_BYTES=${ACCURACY_TENSOR_ARENA_BYTES})
+target_link_libraries(measure_accuracy data ml_utils pico_stdlib pico-tflmicro)
 
 pico_enable_stdio_usb(measure_accuracy 1)
 pico_enable_stdio_uart(measure_accuracy 0)

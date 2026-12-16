@@ -87,13 +87,9 @@ def setup_example_optimization_criteria(dataset_spec, device) -> OptimizationCri
     return criteria
 
 
-def setup_mnist(path_to_test_data: Path):
+def setup_mnist(path_to_test_data: Path, *, train: bool = True) -> DatasetSpecification:
     transf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
-    dataset_spec = DatasetSpecification(
-        dataset=MNISTWrapper(root=path_to_test_data, transform=transf),
-        deployable_dataset_path=path_to_test_data,
-    )
-    return dataset_spec
+    return DatasetSpecification(dataset=MNISTWrapper(root=path_to_test_data, transform=transf, train=train))
 
 
 def measure_on_device(

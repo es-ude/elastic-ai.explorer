@@ -1,24 +1,20 @@
 import logging.config
 from pathlib import Path
+
 import torch
+from optuna.samplers import NSGAIISampler
 
-
-from elasticai.explorer import get_path_to_project
-from elasticai.explorer.hw_nas.hw_nas import HWNASParameters, SearchStrategy
+from elasticai.explorer import AccuracyMeasurement, HWNASParameters, get_path_to_project
 from elasticai.explorer.explorer import Explorer
-
 from elasticai.explorer.platforms.deployment.compiler import CompilerParams
 from elasticai.explorer.platforms.deployment.device_communication import SSHParams
-
 from elasticai.explorer.platforms.deployment.hw_manager import Metric
-
 from examples.example_helpers import (
     measure_on_device,
+    setup_example_optimization_criteria,
     setup_knowledge_repository,
     setup_mnist,
-    setup_example_optimization_criteria,
 )
-
 
 logging.config.fileConfig(get_path_to_project() / "logging.conf", disable_existing_loggers=False)
 
@@ -35,6 +31,7 @@ def search_generate_measure_for_pi(
     retrain_epochs: int = 4,
     max_search_trials: int = 4,
     top_n_models: int = 2,
+    accuracy_sample_count: int | None = None,
 ):
     explorer.choose_target_hw(rpi_type, compiler_params, ssh_params)
     explorer.generate_search_space(search_space_path)
@@ -44,7 +41,7 @@ def search_generate_measure_for_pi(
     criteria_reg = setup_example_optimization_criteria(dataset_spec, device)
 
     top_models = explorer.search(
-        search_strategy=SearchStrategy.EVOLUTIONARY_SEARCH,
+        sampler=NSGAIISampler(),
         optimization_criteria=criteria_reg,
         hw_nas_parameters=HWNASParameters(max_search_trials, top_n_models),
     )
@@ -52,11 +49,15 @@ def search_generate_measure_for_pi(
         Metric.ACCURACY: Path("code/measure_accuracy_mnist.cpp"),
         Metric.LATENCY: Path("code/measure_latency.cpp"),
     }
-    explorer.hw_setup_on_target(metric_to_source, dataset_spec)
-
-    df = measure_on_device(
-        explorer, top_models, metric_to_source, retrain_epochs, device, dataset_spec
+    explorer.hw_setup_on_target(metric_to_source)
+    explorer.setup_accuracy_measurement(
+        AccuracyMeasurement(
+            dataset=setup_mnist(path_to_test_data, train=False),
+            sample_count=accuracy_sample_count,
+        )
     )
+
+    df = measure_on_device(explorer, top_models, metric_to_source, retrain_epochs, device, dataset_spec)
 
     logger.info("Summary:\n %s", df)
 

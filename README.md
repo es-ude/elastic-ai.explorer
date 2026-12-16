@@ -92,10 +92,62 @@ Datasets can return features alone or a `(features, target)` pair. For custom co
 sequence-first models or already batched data, pass `input_sample=...` to supply the
 exact model inputs. The example determines the exported shapes.
 
-LiteRT must support the model's operators. A successful export alone does not establish
-Pico compatibility. The bundled Pico measurement firmware assumes a single float32
-input with 784 values and a single float32 output with 10 values. Use firmware that
-matches your model's tensors, operators and memory requirements.
+The Pico needs TensorFlow Lite Micro support for the exported operators and enough
+memory for the model and tensor arena. Latency uses synthetic inputs and times 256
+invocations after 10 warmups.
+
+## Set up on-device measurements
+
+After selecting a device with `choose_target_hw()`, register its measurement programs.
+For latency alone, register just `Metric.LATENCY` and skip the accuracy setup.
+The following example evaluates the first 64 labelled test samples on the Pico.
+
+```python
+from pathlib import Path
+
+from elasticai.explorer import AccuracyMeasurement
+from elasticai.explorer.platforms.deployment.hw_manager import Metric
+from elasticai.explorer.training.data import DatasetSpecification
+
+explorer.hw_setup_on_target({
+    Metric.ACCURACY: Path("code/measure_accuracy"),
+    Metric.LATENCY: Path("code/measure_latency"),
+})
+
+evaluation = DatasetSpecification(dataset=test_dataset)
+explorer.setup_accuracy_measurement(
+    AccuracyMeasurement(dataset=evaluation, sample_count=64)
+)
+explorer.generate_for_hw_platform(model, "classifier.tflite", evaluation)
+result = explorer.run_measurement(Metric.ACCURACY, "classifier.tflite")
+```
+
+`sample_count` is a positive upper bound. Omit it to use the device default.
+Call `setup_accuracy_measurement()` again to change the evaluation settings.
+
+### Raspberry Pi Pico
+
+The Pico embeds up to 256 samples by default. It takes samples in dataset order.
+Use a PyTorch `Subset` to choose specific examples. Apply the same preprocessing used
+for inference. Each item must supply one fixed-shape input and a zero-based integer
+class index. Each float32 feature and each label uses four bytes. Reduce the count
+if the firmware exceeds flash capacity. Changing the samples requires recompilation.
+
+Accuracy supports one float32 input and one float32 output per sample. For a vector of
+class scores the largest score wins. A single probability predicts class 1 at or above
+0.5. For a single logit, use `AccuracyMeasurement(dataset=evaluation, binary_threshold=0.0)`.
+
+To reuse a pre-exported `dataset.h`, set `deployable_dataset_path` on the dataset
+specification to the directory containing the header. The header defines its own
+sample count and threshold. Regenerate it to change these settings.
+
+### Raspberry Pi 4 and 5
+
+The bundled `code/measure_accuracy_mnist.cpp` program reads the raw MNIST test split
+from `data/mnist/MNIST/raw` on the Pi and applies its own normalization. It evaluates
+the full test split by default. Setting `sample_count` limits inference on the device
+while the complete dataset directory is still uploaded. This multiclass program
+does not support a custom binary threshold.
 
 ## Set up your Raspberry Pi Pico for Deployment
 There should be no setup on device necessary, just connect the Pico with your host PC and find the correct device path (on Linux probably `/media/RPI-RP2`). Additionally, it can be necessary to add the user to dialout and tty group at the serial port (default is `/dev/ttyACM0`) in order to communicate over the serial connection.
