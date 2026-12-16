@@ -1,0 +1,6 @@
+bin
+**/model.cpp
+**/dataset.h
+**/mnist_*.h
+**/resolver_ops.h
+**/*.tflite

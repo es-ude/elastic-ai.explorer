@@ -1,5 +1,6 @@
 from importlib.util import find_spec
 from pathlib import Path
+from struct import unpack_from
 from unittest.mock import create_autospec
 
 import numpy as np
@@ -11,7 +12,11 @@ from torch.utils.data import TensorDataset
 from elasticai.explorer import AccuracyMeasurement, Explorer
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms import PlatformID
-from elasticai.explorer.platforms.deployment.compiler import CompilerParams, PicoCompiler
+from elasticai.explorer.platforms.deployment.compiler import (
+    CompilerParams,
+    PicoCompiler,
+    PicoCompilerParams,
+)
 from elasticai.explorer.platforms.deployment.device_communication import PicoHost, SerialParams
 from elasticai.explorer.platforms.deployment.hw_manager import Metric, PicoHWManager
 from elasticai.explorer.platforms.generator import tflite_to_resolver
@@ -89,16 +94,20 @@ def test_tflite_to_resolver(pico_explorer):
     assert "AddFullyConnected()" in resolver.read_text()
 
 
-@pytest.fixture
-def pico_compiler(pico_build_context):
-    return PicoCompiler(
-        CompilerParams(
-            library_path=Path("code"),
-            image_name="picobase",
-            build_context=pico_build_context,
-            path_to_dockerfile=pico_build_context / "Dockerfile.picobase",
-        )
-    )
+@pytest.fixture(params=[PlatformID.PICO, PlatformID.PICO2])
+def pico_compiler(request, pico_build_context):
+    compiler = PicoCompiler(PicoCompilerParams(build_context=pico_build_context), request.param)
+    assert compiler.board == request.param.value
+    return compiler
+
+
+def assert_firmware_for_board(path, board):
+    # UF2 block headers carry the SDK's RP2040 or RP2350 Arm Secure family ID.
+    family = {"pico": 0xE48BFF56, "pico2": 0xE48BFF59}
+    data = path.read_bytes()
+    assert data and len(data) % 512 == 0
+    families = {unpack_from("<I", data, offset + 28)[0] for offset in range(0, len(data), 512)}
+    assert families.intersection(family.values()) == {family[board]}
 
 
 @pytest.mark.hardware
@@ -110,8 +119,8 @@ def test_pico_docker_compile(pico_build_context, pico_compiler, mnist_test_datas
         model_path, pico_build_context / "code/measure_accuracy/resolver_ops.h"
     )
     executable = pico_compiler.compile_code(Path("code/measure_accuracy"))
-    assert executable == pico_build_context / "bin" / "measure_accuracy.uf2"
-    assert executable.is_file()
+    assert executable == pico_build_context / "bin" / pico_compiler.board / "measure_accuracy.uf2"
+    assert_firmware_for_board(executable, pico_compiler.board)
 
 
 @pytest.mark.hardware
@@ -128,8 +137,8 @@ def test_pico_latency_compiles_without_dataset(pico_build_context, pico_compiler
     manager.install_code_on_target(Path("code/measure_latency"), Metric.LATENCY)
     manager.measure_metric(Metric.LATENCY, model_path)
 
-    executable = pico_build_context / "bin/measure_latency.uf2"
-    assert executable.stat().st_size > 0
+    executable = pico_build_context / "bin" / pico_compiler.board / "measure_latency.uf2"
+    assert_firmware_for_board(executable, pico_compiler.board)
     host.put_file.assert_called_once_with(executable, None)
 
 
@@ -156,6 +165,6 @@ def test_pico_accuracy_compiles_with_custom_dataset(
     header = (pico_build_context / "code/data/dataset.h").read_text()
     assert "sampleCount = 3;" in header
     assert f"featureCount = {features[0].numel()};" in header
-    executable = pico_build_context / "bin/measure_accuracy.uf2"
-    assert executable.stat().st_size > 0
+    executable = pico_build_context / "bin" / pico_compiler.board / "measure_accuracy.uf2"
+    assert_firmware_for_board(executable, pico_compiler.board)
     host.put_file.assert_called_once_with(executable, None)

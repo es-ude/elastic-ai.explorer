@@ -1,6 +1,6 @@
 # elasticAI.explorer
 HW-NAS-based toolbox for optimizing DNN architectures for different target HW platforms, automated deployment and testing.
-Currently supported are the **Raspberry Pi 4/5** and the **Raspberry Pi Pico**. 
+Supported targets include **Raspberry Pi 4/5**, **Raspberry Pi Pico** and **Raspberry Pi Pico 2** (Arm).
 
 This project is still in active development and has no official release yet.
 
@@ -125,7 +125,7 @@ result = explorer.run_measurement(Metric.ACCURACY, "classifier.tflite")
 `sample_count` is a positive upper bound. Omit it to use the device default.
 Call `setup_accuracy_measurement()` again to change the evaluation settings.
 
-### Raspberry Pi Pico
+### Raspberry Pi Pico and Pico 2
 
 The Pico embeds up to 256 samples by default. It takes samples in dataset order.
 Use a PyTorch `Subset` to choose specific examples. Apply the same preprocessing used
@@ -186,19 +186,51 @@ through `generate_for_hw_platform()` or pass `input_sample` to
 `RPiGenerator.generate()` to include this information. No evaluation file is
 needed for latency.
 
-## Set up your Raspberry Pi Pico for Deployment
+## Deploy to a Raspberry Pi Pico or Pico 2
+
+Start Docker and connect the board while holding BOOTSEL. The example builds and
+flashes firmware for each measurement. Adjust the volume and serial port to match
+your computer. For example, on macOS with a Pico 2, run
+
+```bash
+uv run --group pico python -m examples.pico_example --board pico2 \
+    --device-path /Volumes/RP2350 --serial-port /dev/tty.usbmodem1101
+```
+
+The original Pico remains the default. Each board gets its own Docker image on
+the first build and its own output directory under `crosscompile-environments/pico`.
+
+| Board | `--board` or `PICO_BOARD` | BOOTSEL volume | Docker image | Firmware directory |
+|---|---|---|---|---|
+| Pico (RP2040) | `pico` | `RPI-RP2` | `picobase:pico` | `bin/pico` |
+| Pico 2 (RP2350, Arm) | `pico2` | `RP2350` | `picobase:pico2` | `bin/pico2` |
+
+In Python, register `create_pico_platform(PlatformID.PICO2)` from
+`elasticai.explorer.platforms.pico` with your knowledge repository and call
+`explorer.choose_target_hw(PlatformID.PICO2, PicoCompilerParams(), serial_params)`.
+The examples register both boards for you.
+
+The tensor arena reserves RAM for inference. The Pico defaults to 60 KiB for
+latency and 100 KiB for accuracy. The Pico 2 defaults to 256 KiB for each.
+To adjust either size, pass `latency_tensor_arena_bytes` or
+`accuracy_tensor_arena_bytes` to `PicoCompilerParams` in
+`elasticai.explorer.platforms.deployment.compiler`.
+
+### Pico system tests
+
 For the Pico system tests, copy `tests/system_tests/example_system_test_settings.toml`
 to `tests/system_tests/system_test_settings.toml` if you don't already have a local file.
-Set both paths for your board.
+Set `PICO_BOARD` and both paths for your board. The table shows a Pico 2 setup.
 
 | Setting | Purpose | macOS example | Linux example |
 |---|---|---|---|
-| `PICO_DEVICE_PATH` | BOOTSEL volume for flashing firmware | `/Volumes/RPI-RP2` | `/media/<username>/RPI-RP2` |
+| `PICO_BOARD` | Firmware target | `pico2` | `pico2` |
+| `PICO_DEVICE_PATH` | BOOTSEL volume for flashing firmware | `/Volumes/RP2350` | `/media/<username>/RP2350` |
 | `PICO_SERIAL_PORT` | Serial port for reading measurements | `/dev/tty.usbmodem1101` | `/dev/ttyACM0` |
 
 The serial port appears when the measurement firmware runs. Its name can vary by USB
-connection. If omitted, it defaults to `/dev/ttyACM0`. The standalone
-`examples/pico_example.py` uses its own `SerialParams` settings.
+connection. The system tests default to `/dev/ttyACM0` if the port is omitted.
+The standalone example reads its command-line arguments independently of these settings.
 
 ## Examples 
 For the full workflow from HW-NAS to on-device measurements, see the examples folder.

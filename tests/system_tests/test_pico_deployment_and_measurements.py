@@ -6,21 +6,12 @@ from pathlib import Path
 import pytest
 
 from elasticai.explorer import AccuracyMeasurement, Explorer
-from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
+from elasticai.explorer.knowledge_repository import KnowledgeRepository
 from elasticai.explorer.platforms import PlatformID
-from elasticai.explorer.platforms.deployment.compiler import (
-    CompilerParams,
-    PicoCompiler,
-)
-from elasticai.explorer.platforms.deployment.device_communication import (
-    PicoHost,
-    SerialParams,
-)
-from elasticai.explorer.platforms.deployment.hw_manager import (
-    Metric,
-    PicoHWManager,
-)
-from elasticai.explorer.platforms.generator.litert_generator import LitertGenerator
+from elasticai.explorer.platforms.deployment.compiler import PicoCompilerParams
+from elasticai.explorer.platforms.deployment.device_communication import SerialParams
+from elasticai.explorer.platforms.deployment.hw_manager import Metric
+from elasticai.explorer.platforms.pico import create_pico_platform
 from elasticai.explorer.training import data
 
 MODEL_NAME = "ts_model_0.tflite"
@@ -30,27 +21,14 @@ MODEL_NAME = "ts_model_0.tflite"
 def pico_explorer(tmp_path_factory, pico_build_context, mnist_test_dataset):
     with Path(__file__).with_name("system_test_settings.toml").open("rb") as f:
         config = tomllib.load(f)
+    board = PlatformID(config.get("PICO_BOARD", "pico"))
     serial_params = SerialParams(
         device_path=Path(config["PICO_DEVICE_PATH"]),
         serial_port=config.get("PICO_SERIAL_PORT", SerialParams.serial_port),
     )
-    compiler_params = CompilerParams(
-        library_path=Path("./code"),
-        image_name="picobase",
-        build_context=pico_build_context,
-        path_to_dockerfile=pico_build_context / "Dockerfile.picobase",
-    )  # <-- Configure this only if necessary.
+    compiler_params = PicoCompilerParams(build_context=pico_build_context)
     knowledge_repository = KnowledgeRepository()
-    knowledge_repository.register_hw_platform(
-        HWPlatform(
-            PlatformID.PICO,
-            "Pico with RP2040 MCU and 2MB control memory",
-            LitertGenerator,
-            PicoHWManager,
-            PicoHost,
-            PicoCompiler,
-        )
-    )
+    knowledge_repository.register_hw_platform(create_pico_platform(board))
     explorer = Explorer(knowledge_repository)
     explorer.experiment_dir = tmp_path_factory.mktemp("pico-experiment")
     explorer.model_dir.mkdir()
@@ -58,7 +36,7 @@ def pico_explorer(tmp_path_factory, pico_build_context, mnist_test_dataset):
     shutil.copyfile(samples / MODEL_NAME, explorer.model_dir / MODEL_NAME)
     cpp_name = Path(MODEL_NAME).with_suffix(".cpp")
     shutil.copyfile(samples / cpp_name, explorer.model_dir / cpp_name)
-    explorer.choose_target_hw(PlatformID.PICO, compiler_params, serial_params)
+    explorer.choose_target_hw(board, compiler_params, serial_params)
 
     metric_to_source = {
         Metric.ACCURACY: Path("code/measure_accuracy"),  # test relative path

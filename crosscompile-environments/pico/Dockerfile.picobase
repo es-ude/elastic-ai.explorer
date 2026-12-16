@@ -6,8 +6,6 @@ ENV TFLITE_PATH=/code/third_party/pico-tflmicro
 ENV BIN_DIR=/tmp/bin
 
 
-ARG CROSS_COMPILER_PATH
-
 RUN apt-get update && apt-get install -y \
     git \
     cmake \
@@ -19,18 +17,24 @@ RUN apt-get update && apt-get install -y \
     unzip \
     && rm -rf /var/lib/apt/lists/*
 
+# Share the pinned SDK and TFLM sources across both board builds.
+ARG PICO_SDK_REVISION=079c6f39023649b154152db30f1d781e884879bc
+RUN git init "$PICO_SDK_PATH" && cd "$PICO_SDK_PATH" && \
+    git remote add origin https://github.com/raspberrypi/pico-sdk.git && \
+    git fetch --depth 1 origin "$PICO_SDK_REVISION" && git checkout --detach FETCH_HEAD && \
+    git submodule update --init --depth 1
+
+ARG PICO_TFLMICRO_REVISION=dfea53b977f131dc50d7060568ad4fd355d4d71e
+RUN git init "$TFLITE_PATH" && cd "$TFLITE_PATH" && \
+    git remote add origin https://github.com/raspberrypi/pico-tflmicro.git && \
+    git fetch --depth 1 origin "$PICO_TFLMICRO_REVISION" && git checkout --detach FETCH_HEAD && \
+    git submodule update --init --depth 1
+
+ARG CROSS_COMPILER_PATH=code
 COPY ${CROSS_COMPILER_PATH} /code
-
-RUN mkdir -p $PICO_SDK_PATH
-RUN mkdir -p $TFLITE_PATH
-
-RUN git clone -b master https://github.com/raspberrypi/pico-sdk.git $PICO_SDK_PATH && \
-    cd $PICO_SDK_PATH && git submodule update --init
-
-RUN git clone -b main https://github.com/raspberrypi/pico-tflmicro.git $TFLITE_PATH && \
-    cd $TFLITE_PATH && git submodule update --init
 
 RUN mkdir -p /code/build && mkdir -p $BIN_DIR
 WORKDIR /code/build
-RUN cmake -DPICO_SDK_PATH=$PICO_SDK_PATH ..
+ARG PICO_BOARD=pico
+RUN cmake -DPICO_SDK_PATH=$PICO_SDK_PATH -DPICO_BOARD="$PICO_BOARD" ..
 RUN make -j$(nproc) pico-tflmicro

@@ -13,18 +13,11 @@ from elasticai.explorer.hw_nas.estimators import (
 from elasticai.explorer.hw_nas.optimization_criteria import OptimizationCriteria
 from elasticai.explorer.knowledge_repository import HWPlatform, KnowledgeRepository
 from elasticai.explorer.platforms import PlatformID
-from elasticai.explorer.platforms.deployment.compiler import PicoCompiler, RPICompiler
-from elasticai.explorer.platforms.deployment.device_communication import (
-    PicoHost,
-    RPiHost,
-)
-from elasticai.explorer.platforms.deployment.hw_manager import (
-    Metric,
-    PicoHWManager,
-    RPiHWManager,
-)
-from elasticai.explorer.platforms.generator.litert_generator import LitertGenerator
+from elasticai.explorer.platforms.deployment.compiler import RPICompiler
+from elasticai.explorer.platforms.deployment.device_communication import RPiHost
+from elasticai.explorer.platforms.deployment.hw_manager import Metric, RPiHWManager
 from elasticai.explorer.platforms.generator.RPIGenerator import RPiGenerator
+from elasticai.explorer.platforms.pico import create_pico_platform
 from elasticai.explorer.training.data import DatasetSpecification, MNISTWrapper
 from elasticai.explorer.training.trainer import SupervisedTrainer, accuracy_fn
 from elasticai.explorer.utils.data_to_csv import build_search_space_measurements_file
@@ -32,16 +25,8 @@ from elasticai.explorer.utils.data_to_csv import build_search_space_measurements
 
 def setup_knowledge_repository() -> KnowledgeRepository:
     knowledge_repository = KnowledgeRepository()
-    knowledge_repository.register_hw_platform(
-        HWPlatform(
-            PlatformID.PICO,
-            "Pico with RP2040 MCU and 2MB control memory",
-            LitertGenerator,
-            PicoHWManager,
-            PicoHost,
-            PicoCompiler,
-        )
-    )
+    for board in (PlatformID.PICO, PlatformID.PICO2):
+        knowledge_repository.register_hw_platform(create_pico_platform(board))
     knowledge_repository.register_hw_platform(
         HWPlatform(
             PlatformID.RPI5,
@@ -89,7 +74,9 @@ def setup_example_optimization_criteria(dataset_spec, device) -> OptimizationCri
 
 def setup_mnist(path_to_test_data: Path, *, train: bool = True) -> DatasetSpecification:
     transf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
-    return DatasetSpecification(dataset=MNISTWrapper(root=path_to_test_data, transform=transf, train=train))
+    return DatasetSpecification(
+        dataset=MNISTWrapper(root=path_to_test_data, transform=transf, train=train)
+    )
 
 
 def measure_on_device(

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from python_on_whales import docker
 
-from elasticai.explorer import get_path_to_rbpi_environment
+from elasticai.explorer import get_path_to_pico_environment, get_path_to_rbpi_environment
 from elasticai.explorer.platforms import PlatformID
 from elasticai.explorer.platforms.deployment.libtorch_installer import install_libtorch
 
@@ -16,6 +16,31 @@ class CompilerParams:
     library_path: Path = Path("./code/libtorch")
     path_to_dockerfile: Path = get_path_to_rbpi_environment() / "Dockerfile.pibase"
     build_context: Path = get_path_to_rbpi_environment()
+
+
+@dataclass
+class PicoCompilerParams(CompilerParams):
+    """Pico build settings. Omit arena sizes to use the board defaults."""
+
+    image_name: str = "picobase"
+    library_path: Path = Path("code")
+    path_to_dockerfile: Path = Path("Dockerfile.picobase")
+    build_context: Path = get_path_to_pico_environment()
+    latency_tensor_arena_bytes: int | None = None
+    accuracy_tensor_arena_bytes: int | None = None
+
+    def __post_init__(self) -> None:
+        self.path_to_dockerfile = self.build_context / self.path_to_dockerfile
+        for size in (self.latency_tensor_arena_bytes, self.accuracy_tensor_arena_bytes):
+            if size is not None and (type(size) is not int or size <= 0):
+                raise ValueError("Tensor arena sizes must be positive integers in bytes.")
+
+    def arena_build_args(self) -> dict[str, str]:
+        sizes = {
+            "LATENCY_TENSOR_ARENA_BYTES": self.latency_tensor_arena_bytes,
+            "ACCURACY_TENSOR_ARENA_BYTES": self.accuracy_tensor_arena_bytes,
+        }
+        return {key: str(size) for key, size in sizes.items() if size is not None}
 
 
 class Compiler(ABC):
@@ -86,41 +111,46 @@ class RPICompiler(Compiler):
 
 class PicoCompiler(Compiler):
     def __init__(self, compiler_params: CompilerParams, target_platform: PlatformID = PlatformID.PICO):
-        self.logger = logging.getLogger("PicoCompiler")
-        self.context_path: Path = Path(compiler_params.build_context)
-        self.image_name: str = compiler_params.image_name
-        self.path_to_dockerfile: Path = Path(compiler_params.path_to_dockerfile)
-        self.context_path: Path = Path(compiler_params.build_context)
-        self.cross_compiler_path: Path = Path(compiler_params.library_path)
+        if target_platform not in (PlatformID.PICO, PlatformID.PICO2):
+            raise ValueError(f"Unsupported Pico board: {target_platform}")
+        self.board = PlatformID(target_platform).value
+        self.context_path = Path(compiler_params.build_context)
+        self.output_dir = self.context_path / "bin" / self.board
+        self.image_name = f"{compiler_params.image_name}:{self.board}"
+        self.path_to_dockerfile = Path(compiler_params.path_to_dockerfile)
+        self.build_args = {
+            "PICO_BOARD": self.board,
+            "CROSS_COMPILER_PATH": str(compiler_params.library_path),
+        }
+        self.arena_args = (
+            compiler_params.arena_build_args() if isinstance(compiler_params, PicoCompilerParams) else {}
+        )
         if not self.is_setup():
             self.setup()
 
     def is_setup(self) -> bool:
-        return bool(docker.images(self.image_name))
+        return docker.image.exists(self.image_name)
 
     def setup(self) -> None:
-
         docker.build(
             context_path=self.context_path,
             tags=self.image_name,
             file=self.path_to_dockerfile,
-            build_args={
-                "CROSS_COMPILER_PATH": str(self.cross_compiler_path),
-            },
+            build_args=self.build_args,
         )
 
     def compile_code(self, source: Path) -> Path:
-
         docker.build(
             context_path=self.context_path,
-            tags="pico-builder",
-            output={"type": "local", "dest": str(self.context_path / "bin")},
+            tags=f"pico-builder:{self.board}",
+            output={"type": "local", "dest": str(self.output_dir)},
             file=self.context_path / "Dockerfile.picocross",
             build_args={
+                **self.build_args,
+                **self.arena_args,
                 "BASE_IMAGE": self.image_name,
                 "SOURCE_NAME": source.stem,
                 "PATH_TO_SOURCE": str(source),
-                "CROSS_COMPILER_PATH": str(self.cross_compiler_path),
             },
         )
-        return self.context_path / "bin" / (source.stem + ".uf2")
+        return self.output_dir / f"{source.stem}.uf2"
