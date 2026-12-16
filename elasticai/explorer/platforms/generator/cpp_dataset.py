@@ -10,19 +10,21 @@ from torch.utils.data import Dataset
 from torchvision.transforms.functional import to_tensor
 
 
-def _read_sample(sample) -> tuple[np.ndarray, int]:
+def _read_sample(sample, *, preserve_dtype: bool) -> tuple[np.ndarray, int]:
     if not isinstance(sample, (tuple, list)) or len(sample) != 2:
         raise ValueError("Classification requires (features, class_index) pairs.")
     features, label = sample
     if isinstance(features, Image.Image):
         features = to_tensor(features)
     if isinstance(features, torch.Tensor):
-        features = features.detach().cpu().float().numpy()
+        features = features.detach().cpu()
+        if not preserve_dtype:
+            features = features.float()
     try:
-        values = np.asarray(features, dtype=np.float32)
+        values = np.asarray(features, dtype=None if preserve_dtype else np.float32)
     except (TypeError, ValueError) as error:
         raise ValueError("Classification requires one numeric input tensor per sample.") from error
-    if not values.size or not np.isfinite(values).all():
+    if values.dtype.kind not in "biuf" or not values.size or not np.isfinite(values).all():
         raise ValueError("Classification requires non-empty, finite features.")
 
     if isinstance(label, torch.Tensor):
@@ -34,7 +36,7 @@ def _read_sample(sample) -> tuple[np.ndarray, int]:
 
 
 def collect_classification_samples(
-    dataset: Dataset, sample_count: int | None = None
+    dataset: Dataset, sample_count: int | None = None, *, preserve_dtype: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     """Collect transformed samples in dataset order, preserving the original feature axes."""
     if sample_count is not None and sample_count <= 0:
@@ -42,10 +44,12 @@ def collect_classification_samples(
 
     samples = []
     labels = []
-    for sample in islice(dataset, sample_count):
-        features, label = _read_sample(sample)
+    for sample in islice(iter(dataset), sample_count):
+        features, label = _read_sample(sample, preserve_dtype=preserve_dtype)
         if samples and features.shape != samples[0].shape:
             raise ValueError("All evaluation samples must have the same input shape.")
+        if samples and features.dtype != samples[0].dtype:
+            raise ValueError("All evaluation samples must have the same input dtype.")
         samples.append(features.copy())
         labels.append(label)
     if not samples:

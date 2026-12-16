@@ -143,16 +143,62 @@ sample count and threshold. Regenerate it to change these settings.
 
 ### Raspberry Pi 4 and 5
 
-The bundled `code/measure_accuracy_mnist.cpp` program reads the raw MNIST test split
-from `data/mnist/MNIST/raw` on the Pi and applies its own normalization. It evaluates
-the full test split by default. Setting `sample_count` limits inference on the device
-while the complete dataset directory is still uploaded. This multiclass program
-does not support a custom binary threshold.
+Use the Pi programs below with a TorchScript-compatible model and a PyTorch test dataset.
+The accuracy program is now `code/measure_accuracy.cpp`.
+
+```python
+from pathlib import Path
+
+from elasticai.explorer import AccuracyMeasurement
+from elasticai.explorer.platforms.deployment.hw_manager import Metric
+from elasticai.explorer.training.data import DatasetSpecification
+
+evaluation = DatasetSpecification(dataset=test_dataset)
+explorer.hw_setup_on_target({
+    Metric.ACCURACY: Path("code/measure_accuracy.cpp"),
+    Metric.LATENCY: Path("code/measure_latency.cpp"),
+})
+explorer.setup_accuracy_measurement(AccuracyMeasurement(evaluation, sample_count=100))
+explorer.generate_for_hw_platform(model, "classifier.pt", evaluation)
+accuracy = explorer.run_measurement(Metric.ACCURACY, "classifier.pt")
+latency = explorer.run_measurement(Metric.LATENCY, "classifier.pt")
+```
+
+**Accuracy** uses the dataset's Python transforms and sample order. Each item must
+provide a single fixed-shape input and a zero-based integer class index. The model
+receives batches of up to 64 samples with the batch dimension first. It can return
+class scores shaped `[batch, classes]` or binary scores shaped `[batch]` or
+`[batch, 1]`. The binary threshold defaults to 0.5. Use `binary_threshold=0.0`
+for logits.
+
+The host uploads the selected samples once as `evaluation.bin`. The Pi loads this
+file into memory for each accuracy run. By default the entire evaluation dataset
+is included. Set `sample_count` to limit both memory use and transfer size. To
+reuse a prepared file, call `export_dataset_for_rpi` from
+`elasticai.explorer.platforms.generator.rpi_dataset` and set
+`deployable_dataset_path` to its output directory. Set the sample limit and
+threshold when exporting the file.
+
+**Latency** uses zero-filled tensors with the shapes and dtypes recorded during
+export. It supports a single tensor, positional inputs as a tuple, or named inputs
+as a dictionary. The model file stores no sample values. Re-export older models
+through `generate_for_hw_platform()` or pass `input_sample` to
+`RPiGenerator.generate()` to include this information. No evaluation file is
+needed for latency.
 
 ## Set up your Raspberry Pi Pico for Deployment
-There should be no setup on device necessary, just connect the Pico with your host PC and find the correct device path (on Linux probably `/media/RPI-RP2`). Additionally, it can be necessary to add the user to dialout and tty group at the serial port (default is `/dev/ttyACM0`) in order to communicate over the serial connection.
+For the Pico system tests, copy `tests/system_tests/example_system_test_settings.toml`
+to `tests/system_tests/system_test_settings.toml` if you don't already have a local file.
+Set both paths for your board.
 
-After this you can use the System Tests for Pico by creating your own system_test_settings.toml as shown in example_system_test_settings.toml in the system test folder. Similarly, you can use the example (pico_example.py) by adding your device path and serial port to the SerialParams. 
+| Setting | Purpose | macOS example | Linux example |
+|---|---|---|---|
+| `PICO_DEVICE_PATH` | BOOTSEL volume for flashing firmware | `/Volumes/RPI-RP2` | `/media/<username>/RPI-RP2` |
+| `PICO_SERIAL_PORT` | Serial port for reading measurements | `/dev/tty.usbmodem1101` | `/dev/ttyACM0` |
+
+The serial port appears when the measurement firmware runs. Its name can vary by USB
+connection. If omitted, it defaults to `/dev/ttyACM0`. The standalone
+`examples/pico_example.py` uses its own `SerialParams` settings.
 
 ## Examples 
 For the full workflow from HW-NAS to on-device measurements, see the examples folder.

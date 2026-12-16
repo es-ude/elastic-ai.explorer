@@ -2,7 +2,6 @@ import json
 import logging
 import math
 import shutil
-import tarfile
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
@@ -19,7 +18,8 @@ from elasticai.explorer.platforms.deployment.device_communication import (
 from elasticai.explorer.platforms.deployment.libtorch_installer import install_libtorch
 from elasticai.explorer.platforms.generator import tflite_to_resolver
 from elasticai.explorer.platforms.generator.pico_dataset import export_dataset_for_pico
-from elasticai.explorer.training.data import DatasetSpecification, RootedDataset
+from elasticai.explorer.platforms.generator.rpi_dataset import EVALUATION_FILE, export_dataset_for_rpi
+from elasticai.explorer.training.data import DatasetSpecification
 
 RBPI_CROSSCOMPILE_DIR = get_path_to_rbpi_environment()
 PICO_CROSSCOMPILE_DIR = get_path_to_pico_environment()
@@ -85,7 +85,7 @@ class RPiHWManager(HWManager):
         self.logger = logging.getLogger("explorer.platforms.deployment.manager.RPIHWManager")
         self.logger.info("Initializing PI Hardware Manager...")
         super().__init__(target, compiler)
-        self._accuracy_sample_count: int | None = None
+        self._accuracy_ready = False
 
     def _pi_has_libtorch(self) -> bool:
         try:
@@ -119,39 +119,38 @@ class RPiHWManager(HWManager):
         self.setup_accuracy_measurement(AccuracyMeasurement(dataset_spec))
 
     def setup_accuracy_measurement(self, measurement: AccuracyMeasurement) -> None:
-        if measurement.binary_threshold != 0.5:
-            raise ValueError("The Raspberry Pi MNIST program only supports multiclass scores.")
-        self._upload_dataset(measurement.dataset)
-        self._accuracy_sample_count = measurement.sample_count
-
-    def _upload_dataset(self, dataset_spec: DatasetSpecification) -> None:
-        if dataset_spec.deployable_dataset_path:
-            dataset_dir = dataset_spec.deployable_dataset_path
-        elif isinstance(dataset_spec.dataset, RootedDataset):
-            dataset_dir = Path(dataset_spec.dataset.root)
+        spec = measurement.dataset
+        self._accuracy_ready = False
+        if spec.deployable_dataset_path is not None:
+            if measurement.sample_count is not None or measurement.binary_threshold != 0.5:
+                raise ValueError(
+                    "A pre-exported evaluation.bin already defines its sample count and threshold."
+                )
+            dataset = spec.deployable_dataset_path / EVALUATION_FILE
+            if not dataset.is_file():
+                raise ValueError("Expected evaluation.bin in deployable_dataset_path for Pi accuracy.")
+            self.target.put_file(dataset, ".")
         else:
-            error = ValueError(
-                "For dataset installation on device a RootedDataset or a alternative deployable_dataset_path has to be given via the DatasetSpecification."
-            )
-            self.logger.error(error)
-            raise error
-
-        with TemporaryDirectory() as temporary:
-            archive = Path(temporary) / "evaluation.tar.gz"
-            with tarfile.open(archive, "w:gz") as tar:
-                tar.add(dataset_dir, arcname=dataset_dir.name)
-            self.target.put_file(archive, ".")
-        self.target.run_command("mkdir -p data")
-        self.target.run_command("tar -xzf evaluation.tar.gz -C data")
+            with TemporaryDirectory() as temporary:
+                dataset = export_dataset_for_rpi(
+                    spec.dataset,
+                    Path(temporary),
+                    sample_count=measurement.sample_count,
+                    binary_threshold=measurement.binary_threshold,
+                )
+                self.target.put_file(dataset, ".")
+        self._accuracy_ready = True
 
     def measure_metric(self, metric: Metric, path_to_model: Path) -> dict:
         source = self._metric_to_source.get(metric)
         if not source:
-            raise Exception(f"No source code registered for Metric: {metric}")
-        self.logger.info("Measure {} of model on device.".format(metric))
+            raise ValueError(f"No source code registered for metric {metric.value}")
+        self.logger.info("Measure %s of model on device.", metric.value)
         arguments = [path_to_model.name]
-        if metric == Metric.ACCURACY and self._accuracy_sample_count is not None:
-            arguments.append(str(self._accuracy_sample_count))
+        if metric == Metric.ACCURACY:
+            if not self._accuracy_ready:
+                raise ValueError("Call setup_accuracy_measurement() with a labelled evaluation dataset.")
+            arguments.append(EVALUATION_FILE)
         cmd = self.build_command(source.stem, arguments)
         measurement = self.target.run_command(cmd)
         measurement = self._parse_measurement(measurement)

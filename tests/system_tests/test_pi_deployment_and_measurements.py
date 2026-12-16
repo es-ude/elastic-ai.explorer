@@ -1,4 +1,3 @@
-import shutil
 import tomllib
 from pathlib import Path
 
@@ -27,7 +26,7 @@ MODEL_NAME = "ts_model_0.pt"
 
 @pytest.fixture(scope="class")
 def pi_explorer(tmp_path_factory, mnist_test_dataset):
-    with open("./tests/system_tests/example_system_test_settings.toml", "rb") as f:
+    with open("./tests/system_tests/system_test_settings.toml", "rb") as f:
         config = tomllib.load(f)
 
     ssh_params = SSHParams(
@@ -49,20 +48,20 @@ def pi_explorer(tmp_path_factory, mnist_test_dataset):
     explorer.experiment_dir = tmp_path_factory.mktemp("pi-experiment")
     explorer.model_dir.mkdir()
     samples = Path(__file__).parent / "samples"
-    shutil.copyfile(samples / MODEL_NAME, explorer.model_dir / MODEL_NAME)
     explorer.choose_target_hw(
         PlatformID.RPI5, communication_params=ssh_params, compiler_params=compiler_params
     )
+    evaluation = data.DatasetSpecification(mnist_test_dataset)
+    model = torch.jit.load(str(samples / MODEL_NAME), map_location="cpu")
+    explorer.generate_for_hw_platform(model, MODEL_NAME, evaluation)
     metric_to_source = {
-        Metric.ACCURACY: Path("code/measure_accuracy_mnist.cpp"),  # test relative path
+        Metric.ACCURACY: Path("code/measure_accuracy.cpp"),  # test relative path
         Metric.LATENCY: (
             get_path_to_rbpi_environment() / Path("code/measure_latency.cpp")
         ),  # test absolute path
     }
     explorer.hw_setup_on_target(metric_to_source)
-    explorer.setup_accuracy_measurement(
-        AccuracyMeasurement(dataset=data.DatasetSpecification(mnist_test_dataset), sample_count=65)
-    )
+    explorer.setup_accuracy_measurement(AccuracyMeasurement(dataset=evaluation, sample_count=65))
 
     return explorer
 

@@ -1,7 +1,9 @@
 # Create your own system_test_settings.toml like this
 
-# Set the device path to your PICO in bootsel-mode, for Linux probably just fill in your username.
-PICO_DEVICE_PATH = "/media/<host>/RPI-RP2"
+# BOOTSEL volume for flashing firmware (Linux example: /media/<username>/RPI-RP2).
+PICO_DEVICE_PATH = "/Volumes/RPI-RP2"
+# USB serial port while the measurement firmware runs (Linux example: /dev/ttyACM0).
+PICO_SERIAL_PORT = "/dev/tty.usbmodem1101"
 
 # Set the ssh params of your RPi.
 RPI_USERNAME = "<user>"

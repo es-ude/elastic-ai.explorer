@@ -28,9 +28,12 @@ MODEL_NAME = "ts_model_0.tflite"
 
 @pytest.fixture(scope="class")
 def pico_explorer(tmp_path_factory, pico_build_context, mnist_test_dataset):
-    with open("./tests/system_tests/example_system_test_settings.toml", "rb") as f:
+    with Path(__file__).with_name("system_test_settings.toml").open("rb") as f:
         config = tomllib.load(f)
-    serial_params = SerialParams(config["PICO_DEVICE_PATH"])
+    serial_params = SerialParams(
+        device_path=Path(config["PICO_DEVICE_PATH"]),
+        serial_port=config.get("PICO_SERIAL_PORT", SerialParams.serial_port),
+    )
     compiler_params = CompilerParams(
         library_path=Path("./code"),
         image_name="picobase",

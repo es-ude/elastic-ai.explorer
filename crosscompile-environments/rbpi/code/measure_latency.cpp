@@ -1,56 +1,85 @@
-#include <ATen/ATen.h>
-#include <torch/script.h> // One-stop header.
+#include <torch/script.h>
 
-#include <iostream>
-#include <memory>
-#include <cinttypes>
 #include <chrono>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
-#define NUM_WARMUP_RUNS 5
-#define NUM_MEASURE_RUNS 10
-
-int main(int argc, const char *argv[])
+namespace
 {
-    at::globalContext().setQEngine(at::QEngine::QNNPACK);
+constexpr int warmupRuns = 5;
+constexpr int measuredRuns = 10;
 
+struct ModelInputs
+{
+    std::vector<torch::jit::IValue> args;
+    torch::jit::Kwargs kwargs;
+};
+
+ModelInputs loadInputs(const std::string& data)
+{
+    if (data.empty())
+    {
+        throw std::runtime_error("Missing latency inputs. Re-export with RPiGenerator and input_sample.");
+    }
+    const auto sample = torch::jit::pickle_load(std::vector<char>(data.begin(), data.end()));
+    ModelInputs inputs;
+    if (sample.isGenericDict())
+    {
+        for (const auto& entry : sample.toGenericDict())
+        {
+            inputs.kwargs.emplace(entry.key().toStringRef(), entry.value().toTensor().contiguous());
+        }
+    }
+    else
+    {
+        for (const auto& value : sample.toTupleRef().elements())
+        {
+            inputs.args.emplace_back(value.toTensor().contiguous());
+        }
+    }
+    return inputs;
+}
+
+int64_t measureLatency(torch::jit::Module& model, const ModelInputs& inputs)
+{
+    for (int i = 0; i < warmupRuns; ++i)
+    {
+        model.forward(inputs.args, inputs.kwargs);
+    }
+
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    for (int i = 0; i < measuredRuns; ++i)
+    {
+        model.forward(inputs.args, inputs.kwargs);
+    }
+    const auto elapsed = Clock::now() - start;
+    return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() / measuredRuns;
+}
+} // namespace
+
+int main(int argc, const char* argv[])
+{
     if (argc != 2)
     {
-        std::cerr << "usage: example-app <path-to-exported-script-module>\n";
-        return -1;
+        std::cerr << "usage: measure_latency <model>\n";
+        return 1;
     }
-
-    torch::jit::script::Module module;
     try
     {
-        // Deserialize the ScriptModule from a file using torch::jit::load().
-        module = torch::jit::load(argv[1]);
+        torch::NoGradGuard no_grad;
+        torch::jit::ExtraFilesMap files{{"latency_inputs.pt", ""}};
+        auto model = torch::jit::load(argv[1], torch::kCPU, files);
+        model.eval();
+        const auto inputs = loadInputs(files.at("latency_inputs.pt"));
+        const auto latency = measureLatency(model, inputs);
+        std::cout << R"({"Latency":{"value":)" << latency << R"(,"unit":"microseconds"}})" << '\n';
     }
-    catch (const c10::Error &e)
+    catch (const std::exception& error)
     {
-        std::cerr << e.what() << std::endl;
-        return -1;
+        std::cerr << error.what() << '\n';
+        return 1;
     }
-
-    // Create a vector of inputs.
-    std::vector<torch::jit::IValue> inputs;
-    inputs.push_back(torch::ones({1, 1, 28, 28}));
-
-    c10::IValue output;
-
-    for (uint32_t runIdx = 0; runIdx < NUM_WARMUP_RUNS; runIdx++)
-    {
-        output = module.forward(inputs);
-    }
-
-    auto t0 = std::chrono::high_resolution_clock::now();
-    for (uint32_t runIdx = 0; runIdx < NUM_MEASURE_RUNS; runIdx++)
-    {
-        output = module.forward(inputs);
-    }
-    auto t1 = std::chrono::high_resolution_clock::now();
-    auto elapsed = t1 - t0;
-    uint64_t microseconds = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
-    microseconds = microseconds / NUM_MEASURE_RUNS;
-
-    std::printf("{ \"Latency\": { \"value\":  %u, \"unit\": \"microseconds\"}}", microseconds);
 }

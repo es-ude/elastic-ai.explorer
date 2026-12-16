@@ -1,3 +1,4 @@
+from io import BytesIO
 from unittest.mock import create_autospec
 
 import torch
@@ -53,6 +54,9 @@ def test_generate_for_hw_platform(tmp_path):
         model=model, model_name="model.pt", dataset_spec=DatasetSpecification(dataset=dataset)
     )
 
-    restored = torch.jit.load(str(explorer.model_dir / "model.pt"))
+    files = {"latency_inputs.pt": b""}
+    restored = torch.jit.load(str(explorer.model_dir / "model.pt"), _extra_files=files)
+    (placeholder,) = torch.load(BytesIO(files["latency_inputs.pt"]), weights_only=True)
+    torch.testing.assert_close(placeholder, torch.zeros_like(dataset.inputs[:1]))
     with torch.no_grad():
         torch.testing.assert_close(restored(dataset.inputs), expected)

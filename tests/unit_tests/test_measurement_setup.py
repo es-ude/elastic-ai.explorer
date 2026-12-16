@@ -3,7 +3,7 @@ from unittest.mock import Mock, create_autospec
 
 import pytest
 import torch
-from torch.utils.data import TensorDataset
+from torch.utils.data import Subset, TensorDataset
 
 from elasticai.explorer import AccuracyMeasurement, Explorer, KnowledgeRepository
 from elasticai.explorer.platforms.deployment.hw_manager import (
@@ -13,6 +13,7 @@ from elasticai.explorer.platforms.deployment.hw_manager import (
     RPiHWManager,
 )
 from elasticai.explorer.platforms.generator import tflite_to_resolver
+from elasticai.explorer.platforms.generator.rpi_dataset import export_dataset_for_rpi
 from elasticai.explorer.training.data import DatasetSpecification
 
 
@@ -90,25 +91,52 @@ def test_pico_rejects_overrides_for_prepared_headers(tmp_path, evaluation):
         manager.setup_accuracy_measurement(AccuracyMeasurement(evaluation, sample_count=1))
 
 
-def test_pi_passes_sample_limit_only_to_accuracy_and_resets_to_full_split(tmp_path, evaluation):
-    evaluation.deployable_dataset_path = tmp_path / "mnist"
-    evaluation.deployable_dataset_path.mkdir()
+def test_pi_uploads_only_selected_samples_and_reuses_them_across_models(tmp_path):
+    features = torch.arange(24, dtype=torch.float32).reshape(4, 2, 3)
+    labels = torch.tensor([1, 0, 0, 1])
+    dataset = TensorDataset(features, labels)
+    evaluation = DatasetSpecification(Subset(dataset, [2, 0, 1]))
+    uploads = []
+
+    def upload(path, destination):
+        if path.name == "evaluation.bin":
+            uploads.append(torch.load(path, weights_only=True))
+
     host = Mock()
-    host.run_command.return_value = "{}"
+    host.put_file.side_effect = upload
+    host.run_command.return_value = '{"Accuracy": {"value": 94.8, "unit": "percent"}}'
     explorer = Explorer(KnowledgeRepository())
+    explorer.experiment_dir = tmp_path
     explorer.hw_manager = RPiHWManager(host, Mock())
     explorer.hw_setup_on_target(
         {
             Metric.LATENCY: Path("code/measure_latency.cpp"),
-            Metric.ACCURACY: Path("code/measure_accuracy_mnist.cpp"),
+            Metric.ACCURACY: Path("code/measure_accuracy.cpp"),
         }
     )
-    explorer.setup_accuracy_measurement(AccuracyMeasurement(evaluation, sample_count=65))
-    explorer.run_measurement(Metric.ACCURACY, "model.pt")
-    host.run_command.assert_called_with("./measure_accuracy_mnist model.pt 65")
+    explorer.setup_accuracy_measurement(
+        AccuracyMeasurement(evaluation, sample_count=2, binary_threshold=0.0)
+    )
+    for model in ("model.pt", "other.pt"):
+        result = explorer.run_measurement(Metric.ACCURACY, model)
+        assert result["Accuracy"] == {"value": 94.8, "unit": "percent"}
+        host.run_command.assert_called_with(f"./measure_accuracy {model} evaluation.bin")
+    host.run_command.return_value = '{"Latency": {"value": 30, "unit": "microseconds"}}'
     explorer.run_measurement(Metric.LATENCY, "model.pt")
     host.run_command.assert_called_with("./measure_latency model.pt")
 
+    assert len(uploads) == 1
+    torch.testing.assert_close(uploads[0], (features[[2, 0]], labels[[2, 0]], 0.0))
     explorer.setup_accuracy_measurement(AccuracyMeasurement(evaluation))
-    explorer.run_measurement(Metric.ACCURACY, "model.pt")
-    host.run_command.assert_called_with("./measure_accuracy_mnist model.pt")
+    torch.testing.assert_close(uploads[1], (features[[2, 0, 1]], labels[[2, 0, 1]], 0.5))
+
+
+def test_pi_accepts_pre_exported_data_without_reapplying_options(tmp_path, evaluation):
+    archive = export_dataset_for_rpi(evaluation.dataset, tmp_path, sample_count=5)
+    evaluation.deployable_dataset_path = tmp_path
+    host = Mock()
+    manager = RPiHWManager(host, Mock())
+    manager.setup_accuracy_measurement(AccuracyMeasurement(evaluation))
+    host.put_file.assert_called_once_with(archive, ".")
+    with pytest.raises(ValueError, match="evaluation.bin"):
+        manager.setup_accuracy_measurement(AccuracyMeasurement(evaluation, sample_count=1))

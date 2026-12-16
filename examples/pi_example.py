@@ -46,7 +46,7 @@ def search_generate_measure_for_pi(
         hw_nas_parameters=HWNASParameters(max_search_trials, top_n_models),
     )
     metric_to_source = {
-        Metric.ACCURACY: Path("code/measure_accuracy_mnist.cpp"),
+        Metric.ACCURACY: Path("code/measure_accuracy.cpp"),
         Metric.LATENCY: Path("code/measure_latency.cpp"),
     }
     explorer.hw_setup_on_target(metric_to_source)
